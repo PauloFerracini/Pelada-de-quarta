@@ -51,6 +51,8 @@
   // Data de hoje (ou de `d`) em Brasília, no formato AAAA-MM-DD.
   const hojeSP = (d = new Date()) =>
     new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+  // Idade completa em `hoje` ('AAAA-MM-DD') para quem nasceu em `nasc` ('AAAA-MM-DD').
+  const idadeEm = (nasc, hoje) => Number(hoje.slice(0, 4)) - Number(nasc.slice(0, 4)) - (hoje.slice(5) < nasc.slice(5) ? 1 : 0);
   const fmtValor = (v) => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 
   let avisoTimer;
@@ -144,13 +146,32 @@
         if (!u) throw new Error('E-mail ou senha incorretos.');
         d.sessao = u.id; gravar();
       },
-      async cadastrar(nome, email, senha) {
+      // Na demonstração a data fica no próprio cadastro (no app publicado, numa tabela protegida).
+      async idades() {
+        return ler().usuarios.filter((u) => u.nascimento).map((u) => ({
+          user_id: u.id, idade: idadeEm(u.nascimento, hojeSP()), aniversario_hoje: u.nascimento.slice(5) === hojeSP().slice(5),
+        }));
+      },
+      async nascimento(id) { return (ler().usuarios.find((u) => u.id === id) || {}).nascimento || null; },
+      async salvarNascimento(id, data) {
+        const d = ler();
+        if (id !== d.sessao) exigirAdmin(d);
+        d.usuarios.find((u) => u.id === id).nascimento = data;
+        gravar();
+      },
+      async salvarTime(id, time) {
+        const d = ler();
+        if (id !== d.sessao) exigirAdmin(d);
+        d.usuarios.find((u) => u.id === id).time = time;
+        gravar();
+      },
+      async cadastrar(nome, email, senha, time) {
         const d = ler();
         email = email.toLowerCase();
         if (senha.length < 6) throw new Error('A senha precisa ter pelo menos 6 caracteres.');
         if (d.usuarios.some((x) => x.email === email)) throw new Error('Já existe uma conta com esse número.');
         const id = 'u' + Math.random().toString(36).slice(2, 10);
-        d.usuarios.push({ id, nome, email, senha, tipo: 'diarista', goleiro: false, admin: !d.usuarios.some((x) => x.admin) });
+        d.usuarios.push({ id, nome, email, senha, time: time || null, tipo: 'diarista', goleiro: false, admin: !d.usuarios.some((x) => x.admin) });
         d.sessao = id; gravar();
       },
       async sair() { ler().sessao = null; gravar(); },
@@ -160,6 +181,21 @@
         if (senha.length < 6) throw new Error('A senha precisa ter pelo menos 6 caracteres.');
         const u = d.usuarios.find((x) => x.id === d.sessao);
         if (u) { u.senha = senha; gravar(); }
+      },
+      // Dois torneios fictícios, só para a demonstração mostrar a lista de campeões.
+      async torneios() {
+        const d = ler();
+        const c = (torneio_id, nome, reserva = false) => {
+          const u = d.usuarios.find((x) => x.nome === nome);
+          return { torneio_id, nome_titulo: nome, nome_esperado: nome, user_id: u ? u.id : null, reserva, observacao: reserva ? 'reserva' : '' };
+        };
+        return {
+          torneios: [{ id: 1, nome: '2025 - Semestre 2', ano: 2025, semestre: 2 }, { id: 2, nome: '2026 - Semestre 1', ano: 2026, semestre: 1 }],
+          campeoes: [
+            c(1, 'Dudu'), c(1, 'Léo'), c(1, 'Carlão'), c(1, 'Tico'), c(1, 'Paredão'), c(1, 'Fulano de Tal'),
+            c(2, 'Dudu'), c(2, 'Léo'), c(2, 'Rafa'), c(2, 'Guga'), c(2, 'Muralha'), c(2, 'Zeca', true),
+          ],
+        };
       },
       async ranking(ano) {
         const d = ler();
@@ -171,6 +207,17 @@
           porJogador.set(e.user_id, r);
         });
         return [...porJogador.values()];
+      },
+      async estatisticasPorAno(id) {
+        const linhas = await this.perfilStats(id);
+        const m = new Map();
+        linhas.forEach((l) => {
+          const a = Number(l.data.slice(0, 4));
+          const r = m.get(a) || { ano: a, jogos: 0, gols: 0, assistencias: 0 };
+          r.jogos++; r.gols += l.gols; r.assistencias += l.assistencias;
+          m.set(a, r);
+        });
+        return [...m.values()];
       },
       async perfilStats(id) {
         const datas = Object.fromEntries(partidasDemo().map((p) => [p.id, p.data]));
@@ -243,6 +290,25 @@
         registrar(d, 'pagamento', null, id, `mensalidade de ${mes} desmarcada`);
         gravar();
       },
+      // Na demonstração a foto fica guardada no próprio aparelho, como texto (data URL).
+      async enviarFoto(id, blob) {
+        const d = ler();
+        if (id !== d.sessao) exigirAdmin(d);
+        const dataUrl = await new Promise((ok2, falha) => {
+          const r = new FileReader();
+          r.onload = () => ok2(r.result);
+          r.onerror = () => falha(new Error('Não consegui ler a foto.'));
+          r.readAsDataURL(blob);
+        });
+        d.usuarios.find((u) => u.id === id).foto = dataUrl;
+        gravar();
+      },
+      async removerFoto(id) {
+        const d = ler();
+        if (id !== d.sessao) exigirAdmin(d);
+        d.usuarios.find((u) => u.id === id).foto = null;
+        gravar();
+      },
       async multasAdmin() { const d = ler(); exigirAdmin(d); return [...(d.multas || [])].reverse(); },
       async salvarMulta(m) {
         const d = ler(); exigirAdmin(d);
@@ -309,7 +375,16 @@
           logins: eu && eu.admin ? d.usuarios.map((u) => ({ id: u.id, login: u.email })) : [],
           bloqueados: Logica.ultimaPeladaDoMes(partida.data) ? devedores(d, partida.data.slice(0, 7)).map((u) => u.id) : [],
           multas: (d.multas || []).filter((m) => m.status === 'pendente' && ((eu && eu.admin) || m.user_id === uid)),
+          ausencias: (d.ausencias || []).filter((x) => x.partida_id === partida.id),
         };
+      },
+      // "Estou fora": sai da lista (se estava nela) e entra na lista de quem não vai.
+      async fora(partida_id, user_id) {
+        await this.cancelar(partida_id, user_id);
+        const d = ler();
+        d.ausencias = (d.ausencias || []).filter((x) => !(x.partida_id === partida_id && x.user_id === user_id));
+        d.ausencias.push({ partida_id, user_id, criado_em: new Date().toISOString() });
+        gravar();
       },
       async redefinirSenha(id, senha) {
         const d = ler(); exigirAdmin(d);
@@ -337,6 +412,7 @@
       async confirmar(partida_id, user_id) {
         const d = ler();
         if (user_id !== d.sessao) exigirAdmin(d);
+        d.ausencias = (d.ausencias || []).filter((x) => !(x.partida_id === partida_id && x.user_id === user_id));
         if (!d.presencas.some((x) => x.partida_id === partida_id && x.user_id === user_id)) {
           d.presencas.push({ partida_id, user_id, criado_em: new Date().toISOString() });
           registrar(d, 'entrou', partida_id, user_id);
@@ -428,8 +504,15 @@
         return session ? session.user.id : null;
       },
       async entrar(email, senha) { ok(await sb.auth.signInWithPassword({ email, password: senha })); },
-      async cadastrar(nome, email, senha) {
-        const r = ok(await sb.auth.signUp({ email, password: senha, options: { data: { nome } } }));
+      async salvarTime(id, time) { ok(await sb.from('perfis').update({ time }).eq('id', id)); },
+      async idades() { return ok(await sb.rpc('idades')); },
+      async nascimento(id) {
+        const linha = ok(await sb.from('nascimentos').select('data').eq('user_id', id).maybeSingle());
+        return linha ? linha.data : null;
+      },
+      async salvarNascimento(id, data) { ok(await sb.from('nascimentos').upsert({ user_id: id, data })); },
+      async cadastrar(nome, email, senha, time) {
+        const r = ok(await sb.auth.signUp({ email, password: senha, options: { data: { nome, time } } }));
         return r.session ? 'ok' : 'confirmar';
       },
       async sair() { ok(await sb.auth.signOut()); },
@@ -460,13 +543,15 @@
           if (!r.error) logins = r.data;
         }
         // Bloqueio por mensalidade e multas pendentes; dependem do cobranca-multas.sql.
-        const [bl, mu] = await Promise.all([
+        const [bl, mu, au] = await Promise.all([
           sb.rpc('bloqueados_partida', { p_partida: partida.id }),
           sb.from('multas').select('*').eq('status', 'pendente').order('id', { ascending: false }),
+          sb.from('ausencias').select('*').eq('partida_id', partida.id).order('criado_em'), // depende do ausencias.sql
         ]);
         return {
           bloqueados: bl.error ? [] : bl.data,
           multas: mu.error ? [] : mu.data,
+          ausencias: au.error ? [] : au.data,
           eu: uid, partida, perfis, presencas, config, pagamentos, logins,
           movimentos: mov.error ? null : mov.data,
           acoesAdmin: adm.error ? [] : adm.data,
@@ -486,7 +571,15 @@
         ])).map(ok);
         return { partidas, presencas, saidas };
       },
-      async confirmar(partida_id, user_id) { ok(await sb.from('presencas').insert({ partida_id, user_id })); },
+      async confirmar(partida_id, user_id) {
+        // Quem confirma deixa de estar "fora" (sem erro se o ausencias.sql ainda não foi rodado).
+        await sb.from('ausencias').delete().eq('partida_id', partida_id).eq('user_id', user_id);
+        ok(await sb.from('presencas').insert({ partida_id, user_id }));
+      },
+      async fora(partida_id, user_id) {
+        ok(await sb.from('presencas').delete().eq('partida_id', partida_id).eq('user_id', user_id));
+        ok(await sb.from('ausencias').upsert({ partida_id, user_id, criado_em: new Date().toISOString() }));
+      },
       async cancelar(partida_id, user_id) {
         ok(await sb.from('presencas').delete().eq('partida_id', partida_id).eq('user_id', user_id));
       },
@@ -495,6 +588,17 @@
       async desmarcarPago(id) { ok(await sb.from('pagamentos').delete().eq('id', id)); },
       async salvarConfig(campos) { ok(await sb.from('config').update(campos).eq('id', 1)); },
       async ranking(ano) { return ok(await sb.rpc('ranking_ano', { p_ano: ano })); },
+      async torneios() {
+        const [torneios, campeoes] = (await Promise.all([
+          sb.from('torneios').select('*').order('id'),
+          sb.from('campeoes').select('*'),
+        ])).map(ok);
+        return { torneios, campeoes };
+      },
+      async estatisticasPorAno(id) {
+        const r = await sb.rpc('estatisticas_por_ano', { p_user: id });
+        return ok(r);
+      },
       async perfilStats(id) {
         const linhas = ok(await sb.from('estatisticas').select('partida_id,gols,assistencias,partidas(data)').eq('user_id', id));
         return linhas.map((l) => ({ partida_id: l.partida_id, data: l.partidas.data, gols: l.gols, assistencias: l.assistencias }));
@@ -523,6 +627,14 @@
         if (r.error && r.error.message.includes('Could not find'))
           return ok(await sb.from('pagamentos').delete().eq('user_id', id).eq('tipo', 'mensal').eq('mes', mes));
         ok(r);
+      },
+      async enviarFoto(id, blob) {
+        ok(await sb.storage.from('fotos').upload(`${id}.jpg`, blob, { upsert: true, contentType: 'image/jpeg', cacheControl: '3600' }));
+        ok(await sb.from('perfis').update({ foto_versao: Date.now() }).eq('id', id));
+      },
+      async removerFoto(id) {
+        ok(await sb.storage.from('fotos').remove([`${id}.jpg`]));
+        ok(await sb.from('perfis').update({ foto_versao: 0 }).eq('id', id));
       },
       async multasAdmin() { return ok(await sb.from('multas').select('*').order('id', { ascending: false }).limit(200)); },
       async salvarMulta(m) { ok(await sb.from('multas').insert({ ...m, motivo: 'outro' })); },
@@ -559,7 +671,8 @@
   const anoAtual = () => Number(new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric' }).format(new Date()));
   const mesAtual = () => new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit' }).format(new Date()).slice(0, 7);
   let rankingAno = anoAtual();
-  let rankingOrdem = 'gols';     // gols | assistencias
+  let rankingOrdem = 'gols';     // gols | assistencias | campeoes
+  let torneiosDados = null;      // { torneios, campeoes }, carregado ao abrir Campeões ou um perfil
   const rankings = {};           // ano -> linhas do ranking
   let perfilId = null;           // jogador mostrado na aba Perfil (null = eu)
   let perfilLinhas = null;       // partidas do jogador mostrado
@@ -567,6 +680,20 @@
   let sumulaValores = {};        // user_id -> { gols, assistencias } enquanto o administrador digita
   let financeiro = null;         // { lancamentos, pagamentos }
   let financeiroMes = mesAtual();
+  let perfilAnos = null;         // totais por ano do jogador mostrado (planilha + súmulas)
+  let perfilIdade = null;        // { idade, aniversario_hoje } do jogador mostrado
+  let perfilNascimento = null;   // data completa: só carregada para o próprio jogador ou administrador
+  // Totais por ano a partir das súmulas, para quando o banco ainda não tem a função de totais.
+  const anosDasSumulas = (linhas) => {
+    const m = new Map();
+    linhas.forEach((l) => {
+      const a = Number(l.data.slice(0, 4));
+      const r = m.get(a) || { ano: a, jogos: 0, gols: 0, assistencias: 0 };
+      r.jogos++; r.gols += l.gols; r.assistencias += l.assistencias;
+      m.set(a, r);
+    });
+    return [...m.values()];
+  };
   let partidasSumula = [];       // partidas com súmula, para a assiduidade do perfil
   let multasAdmin = null;        // todas as multas, para Organizar > Multas
   let inadimplentesAnterior = []; // mensalistas que não pagaram o mês anterior
@@ -580,16 +707,28 @@
     render();
   }
   const carregarRanking = (ano) => carregarTela(async () => { rankings[ano] = await api.ranking(ano); });
+  const carregarTorneios = () => carregarTela(async () => { torneiosDados = await api.torneios(); });
   const carregarPerfil = () => carregarTela(async () => {
     perfilLinhas = null;
     const id = perfilId || dados.eu;
-    const [linhas, rank, comSumula] = await Promise.all([
+    const [linhas, rank, comSumula, anos] = await Promise.all([
       api.perfilStats(id), api.ranking(anoAtual()),
       api.partidasComSumula().catch(() => []), // depende do cobranca-multas.sql
+      api.estatisticasPorAno(id).catch(() => null), // depende do estatisticas-anuais.sql; sem ele, usa as súmulas
     ]);
     rankings[anoAtual()] = rank;
     partidasSumula = comSumula;
     perfilLinhas = linhas;
+    perfilAnos = anos || anosDasSumulas(linhas);
+    // Rankings dos anos anteriores em que o jogador tem números, para os títulos do perfil.
+    const anosPassados = perfilAnos.map((a) => a.ano).filter((a) => a !== anoAtual() && !rankings[a]);
+    const extras = await Promise.all(anosPassados.map((a) => api.ranking(a).catch(() => [])));
+    anosPassados.forEach((a, i) => { rankings[a] = extras[i]; });
+    if (!torneiosDados) torneiosDados = await api.torneios().catch(() => null); // depende do torneios.sql
+    // Idade (todos veem) e data completa (só o próprio ou administrador); dependem do nascimento.sql.
+    const idades = await api.idades().catch(() => []);
+    perfilIdade = idades.find((x) => x.user_id === id) || null;
+    perfilNascimento = id === dados.eu || eu().admin ? await api.nascimento(id).catch(() => null) : null;
   });
   const carregarMultas = () => carregarTela(async () => { multasAdmin = await api.multasAdmin(); });
   const mesAnterior = () => somaMes(mesAtual(), -1);
@@ -663,7 +802,9 @@
       ${DEMO ? '<div class="faixa">Modo demonstração: as contas e os dados ficam só neste aparelho.</div>' : ''}
       <form class="cartao" data-form="auth">
         <h2>${titulos[authModo]}</h2>
-        ${authModo === 'cadastrar' ? '<label>Nome ou apelido<input name="nome" required maxlength="40" autocomplete="nickname"></label>' : ''}
+        ${authModo === 'cadastrar' ? `<label>Nome ou apelido<input name="nome" required maxlength="40" autocomplete="nickname"></label>
+          <label>Time do coração<input name="time" required maxlength="40" list="lista-times" placeholder="Ex.: Flamengo"></label>
+          <datalist id="lista-times">${['Flamengo', 'Vasco', 'Fluminense', 'Botafogo', 'Fortaleza', 'Palmeiras', 'Corinthians', 'São Paulo', 'Santos', 'Grêmio', 'Internacional', 'Cruzeiro', 'Atlético-MG', 'Bahia', 'Sport'].map((t) => `<option value="${t}">`).join('')}</datalist>` : ''}
         ${authModo === 'cadastrar'
           ? '<label>WhatsApp (com DDD)<input name="email" type="tel" required autocomplete="tel" placeholder="(21) 99999-8888"></label>'
           : authModo === 'entrar'
@@ -686,7 +827,8 @@
   function itemLista(i, admin) {
     const p = i.perfil;
     return `<li class="${p.id === dados.eu ? 'eu' : ''}">
-      <span class="nome">${esc(p.nome)}${p.id === dados.eu ? ' (você)' : ''}<small class="quando">entrou ${esc(fmtQuando(i.criado_em))}</small></span>
+      ${avatar(p)}
+      <span class="nome">${esc(p.nome)}${p.id === dados.eu ? ' (você)' : ''} ${emblemaTime(p.time)}<small class="quando">entrou ${esc(fmtQuando(i.criado_em))}</small></span>
       <span class="etiqueta ${p.tipo === 'diarista' ? 'cinza' : ''}">${p.tipo === 'mensalista' ? 'Mensalista' : 'Diarista'}</span>
       ${admin ? `<button class="pequeno" data-acao="remover" data-id="${esc(p.id)}" aria-label="Tirar ${esc(p.nome)} da lista">Tirar</button>` : ''}
     </li>`;
@@ -707,7 +849,9 @@
     const corte = `${fmtHora(partida.prioridade_ate)} de quarta`;
 
     let status;
-    if (!minha) status = 'Você ainda não confirmou presença.';
+    const estouFora = (dados.ausencias || []).some((x) => x.user_id === dados.eu);
+    if (!minha && estouFora) status = 'Você avisou que está fora desta partida.';
+    else if (!minha) status = 'Você ainda não confirmou presença.';
     else if (pos(a.bloqueados)) status = 'Você está fora desta partida: sua mensalidade está em aberto.';
     else if (pos(a.goleiros)) status = 'Presença confirmada como goleiro.';
     else if (pos(a.jogadores)) status = `Você está dentro! Vaga ${pos(a.jogadores)} de ${config.vagas}.`;
@@ -725,9 +869,12 @@
         <p class="data">${esc(fmtData(partida.inicio))}</p>
         <p class="hora">${fmtHora(partida.inicio)} às ${fmtHora(partida.fim)}</p>
         <p class="status">${esc(status)}</p>
+        <div class="botoes-destaque">
         ${minha
-          ? '<button class="secundario largo" data-acao="cancelar">Cancelar minha presença</button>'
-          : `<button class="primario largo" data-acao="confirmar">${meu.tipo === 'diarista' && !meu.goleiro && !a.passouCorte ? 'Entrar na lista de espera' : 'Confirmar presença'}</button>`}
+          ? '<button class="secundario largo" data-acao="cancelar">Estou fora</button>'
+          : `<button class="primario largo" data-acao="confirmar">${estouFora ? 'Mudei de ideia: vou jogar' : meu.tipo === 'diarista' && !meu.goleiro && !a.passouCorte ? 'Entrar na lista de espera' : 'Confirmar presença'}</button>
+             ${estouFora ? '' : '<button class="secundario largo" data-acao="fora">Estou fora</button>'}`}
+        </div>
       </section>
       <p class="faixa">${regra}</p>
       ${!a.passouCorte && dados.bloqueados.includes(dados.eu)
@@ -736,6 +883,16 @@
       ${secaoLista('Goleiros', a.goleiros.length, a.goleiros, 'Nenhum goleiro confirmou ainda.', meu.admin)}
       ${secaoLista('Lista de espera', a.espera.length, a.espera, 'Ninguém na espera.', meu.admin)}
       ${a.bloqueados.length ? secaoLista('Fora por mensalidade em aberto', a.bloqueados.length, a.bloqueados, '', meu.admin) : ''}
+      ${(() => {
+        const foraLista = (dados.ausencias || []).map((x) => ({ ...x, perfil: perfilDe(x.user_id) })).filter((x) => x.perfil);
+        return `<section class="cartao"><h2>Fora<span>${foraLista.length}</span></h2>
+          ${foraLista.length ? `<ul class="lista sem-numero">${foraLista.map((x) => `<li class="${x.user_id === dados.eu ? 'eu' : ''}">
+            ${avatar(x.perfil)}
+            <span class="nome">${esc(x.perfil.nome)}${x.user_id === dados.eu ? ' (você)' : ''} ${emblemaTime(x.perfil.time)}<small class="quando">avisou ${esc(fmtQuando(x.criado_em))}</small></span>
+            <span class="etiqueta cinza">Não vai</span>
+          </li>`).join('')}</ul>` : '<p class="vazio">Ninguém avisou que está fora.</p>'}
+        </section>`;
+      })()}
       <button class="link" data-acao="atualizar">Atualizar lista</button>`;
   }
 
@@ -802,25 +959,176 @@
   }
 
   function telaRanking() {
-    const anos = [anoAtual(), anoAtual() - 1, anoAtual() - 2];
+    // A pelada existe desde 2019: o seletor vai do ano atual até lá.
+    const anos = [];
+    for (let a = anoAtual(); a >= 2019; a--) anos.push(a);
     const ordem = (v, t) => `<button class="${rankingOrdem === v ? 'ativa' : ''}" data-acao="ranking-ordem" data-v="${v}">${t}</button>`;
     const filtros = `<div class="filtros">
-      <select data-mudar="ranking-ano" aria-label="Ano do ranking">${anos.map((a) => `<option value="${a}" ${a === rankingAno ? 'selected' : ''}>${a}</option>`).join('')}</select>
-      <div class="subabas">${ordem('gols', 'Artilharia')}${ordem('assistencias', 'Assistências')}</div>
+      ${rankingOrdem === 'campeoes' ? '' : `<select data-mudar="ranking-ano" aria-label="Ano do ranking">${anos.map((a) => `<option value="${a}" ${a === rankingAno ? 'selected' : ''}>${a}</option>`).join('')}</select>`}
+      <div class="subabas">${ordem('gols', 'Artilharia')}${ordem('assistencias', 'Assistências')}${ordem('campeoes', 'Campeões')}</div>
     </div>`;
+    if (rankingOrdem === 'campeoes') return filtros + telaCampeoes();
     if (!rankings[rankingAno]) return filtros + carregandoCartao;
     const linhas = rankingOrdenado(rankingAno, rankingOrdem);
+    // Líderes do ano em cada lista, marcados com ⚽ (gols) e 👟 (assistências) em qualquer ordenação.
+    const lideres = (crit) => new Set(rankingOrdenado(rankingAno, crit)
+      .filter((l) => l.posicao === 1 && l[crit] > 0).map((l) => l.user_id));
+    const lidG = lideres('gols'), lidA = lideres('assistencias');
     return `${filtros}
       <section class="cartao"><h2>${rankingOrdem === 'gols' ? 'Artilharia' : 'Assistências'} de ${rankingAno}<span>${linhas.length} ${linhas.length === 1 ? 'jogador' : 'jogadores'}</span></h2>
         ${linhas.length ? `<div class="rolagem"><table class="ranking">
           <thead><tr><th>#</th><th>Jogador</th><th>Jogos</th><th>Gols</th><th>Assist.</th></tr></thead>
           <tbody>${linhas.map((l) => `<tr class="${l.user_id === dados.eu ? 'eu' : ''}">
             <td>${l.posicao}º</td>
-            <td><button class="link" data-acao="ver-perfil" data-id="${esc(l.user_id)}">${esc(l.nome)}</button></td>
+            <td><span class="jogador">${avatar(perfilDe(l.user_id))}<span><button class="link" data-acao="ver-perfil" data-id="${esc(l.user_id)}">${esc(l.nome)}</button> ${emblemaTime((perfilDe(l.user_id) || {}).time)}${lidG.has(l.user_id) ? ' <span title="Artilheiro do ano">⚽</span>' : ''}${lidA.has(l.user_id) ? ' <span title="Líder de assistências do ano">👟</span>' : ''}</span></span></td>
             <td>${l.jogos}</td><td>${l.gols}</td><td>${l.assistencias}</td></tr>`).join('')}</tbody>
         </table></div>
-        <p class="nota">Toque em um nome para ver o perfil do jogador.</p>`
+        <p class="nota">⚽ artilheiro do ano · 👟 líder de assistências. Toque em um nome para ver o perfil do jogador.</p>`
         : '<p class="vazio">Ainda não há estatísticas lançadas neste ano.</p>'}
+      </section>`;
+  }
+
+  // ---------- Emblemas dos times (desenho próprio nas cores do clube, não é o escudo oficial) ----------
+
+  const ESCUDO = 'M2 1.5 H18 V11 C18 17 14.5 20.5 10 22.8 C5.5 20.5 2 17 2 11 Z';
+  // Cores e direção das listras ('h' horizontais, 'v' verticais); 'faixa' = faixa diagonal.
+  const CORES_TIMES = {
+    flamengo: { cores: ['#c8102e', '#111111'], dir: 'h', n: 6 },
+    vasco: { cores: ['#111111'], faixa: '#ffffff' },
+    fluminense: { cores: ['#7a1e2c', '#ffffff', '#006b3f'], dir: 'v' },
+    botafogo: { cores: ['#111111', '#ffffff'], dir: 'v', n: 6 },
+    fortaleza: { cores: ['#c8102e', '#ffffff', '#1f3c88'], dir: 'h' },
+    palmeiras: { cores: ['#006437', '#ffffff', '#006437'], dir: 'h' },
+    corinthians: { cores: ['#ffffff', '#111111', '#ffffff'], dir: 'h' },
+    saopaulo: { cores: ['#ffffff', '#c8102e', '#111111'], dir: 'h' },
+    santos: { cores: ['#ffffff', '#111111'], dir: 'v', n: 4 },
+    gremio: { cores: ['#0d80bf', '#111111', '#ffffff'], dir: 'v', n: 6 },
+    internacional: { cores: ['#c8102e', '#ffffff', '#c8102e'], dir: 'h' },
+    cruzeiro: { cores: ['#1d3e8c', '#ffffff', '#1d3e8c'], dir: 'h' },
+    atleticomg: { cores: ['#111111', '#ffffff'], dir: 'v', n: 6 },
+    bahia: { cores: ['#1f3c88', '#ffffff', '#c8102e'], dir: 'h' },
+    sport: { cores: ['#c8102e', '#111111'], dir: 'h', n: 6 },
+  };
+  const chavesTimes = Object.keys(CORES_TIMES).sort((a, b) => b.length - a.length);
+  const semAcento = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  // Escudos em imagem (pasta site/escudos). O nome do arquivo precisa ser exatamente este (maiúsculas contam no Netlify).
+  const ARQUIVOS_ESCUDO = {
+    flamengo: 'Flamengo.png', vasco: 'Vasco.png', fluminense: 'Fluminense.png',
+    botafogo: 'Botafogo.png', fortaleza: 'Fortaleza.png',
+  };
+  let emblemaSeq = 0;
+  // Mini escudo do time: a imagem da pasta escudos, se houver; senão o desenho nas cores do clube;
+  // sem cores cadastradas, escudo cinza com as iniciais do time.
+  function emblemaTime(time) {
+    if (!time) return '';
+    const k = semAcento(time).replace(/[^a-z]/g, '');
+    const chave = chavesTimes.find((c) => k.startsWith(c));
+    if (chave && ARQUIVOS_ESCUDO[chave])
+      return `<img class="emblema emblema-img" src="escudos/${ARQUIVOS_ESCUDO[chave]}" alt="${esc(time)}" title="${esc(time)}">`;
+    const t = CORES_TIMES[chave];
+    const id = 'esc' + (++emblemaSeq);
+    let fundo;
+    if (!t) {
+      fundo = `<rect width="20" height="24" fill="#7d8a80"/><text x="10" y="14.2" text-anchor="middle" font-size="7.5" font-weight="700" fill="#fff" font-family="system-ui,sans-serif">${esc(iniciais(time))}</text>`;
+    } else if (t.faixa) {
+      fundo = `<rect width="20" height="24" fill="${t.cores[0]}"/><path d="M-2 1 L22 17 L22 23 L-2 7 Z" fill="${t.faixa}"/>`;
+    } else {
+      const n = t.n || t.cores.length;
+      fundo = Array.from({ length: n }, (_, i) => {
+        const cor = t.cores[i % t.cores.length];
+        return t.dir === 'v'
+          ? `<rect x="${(i * 20) / n}" y="0" width="${20 / n + 0.2}" height="24" fill="${cor}"/>`
+          : `<rect x="0" y="${(i * 24) / n}" width="20" height="${24 / n + 0.2}" fill="${cor}"/>`;
+      }).join('');
+    }
+    return `<svg class="emblema" viewBox="0 0 20 24" role="img" aria-label="${esc(time)}"><title>${esc(time)}</title>`
+      + `<defs><clipPath id="${id}"><path d="${ESCUDO}"/></clipPath></defs><g clip-path="url(#${id})">${fundo}</g>`
+      + `<path d="${ESCUDO}" fill="none" stroke="rgba(0,0,0,.45)" stroke-width="1"/></svg>`;
+  }
+
+  // ---------- Fotos de perfil ----------
+
+  // Endereço da foto: na demonstração, a imagem guardada no aparelho; publicado, o arquivo no Supabase.
+  function fotoUrl(p) {
+    if (!p) return null;
+    if (p.foto) return p.foto;
+    if (p.foto_versao > 0 && CFG.SUPABASE_URL)
+      return `${CFG.SUPABASE_URL.replace(/\/$/, '')}/storage/v1/object/public/fotos/${p.id}.jpg?v=${p.foto_versao}`;
+    return null;
+  }
+  const iniciais = (nome) => String(nome || '?').trim().split(/\s+/).slice(0, 2).map((x) => x[0] || '').join('').toUpperCase();
+  // Foto redonda; sem foto, as iniciais do nome. tamanho: '' (pequena) ou 'grande'.
+  function avatar(p, tamanho = '') {
+    const url = fotoUrl(p);
+    if (url) return `<img class="avatar ${tamanho}" src="${esc(url)}" alt="" loading="lazy" decoding="async">`;
+    return `<span class="avatar avatar-iniciais ${tamanho}" aria-hidden="true">${esc(iniciais(p ? p.nome : '?'))}</span>`;
+  }
+
+  function carregarImagem(arquivo) {
+    return new Promise((ok, falha) => {
+      const url = URL.createObjectURL(arquivo);
+      const img = new Image();
+      img.onload = () => { URL.revokeObjectURL(url); ok(img); };
+      img.onerror = () => { URL.revokeObjectURL(url); falha(new Error('Não consegui abrir essa imagem. Tente uma foto em JPG ou PNG.')); };
+      img.src = url;
+    });
+  }
+  // Corta no centro em quadrado e reduz para 256×256 em JPG (~30 KB), antes de enviar.
+  async function reduzirFoto(arquivo) {
+    const img = await carregarImagem(arquivo);
+    const lado = Math.min(img.naturalWidth, img.naturalHeight);
+    const c = document.createElement('canvas');
+    c.width = c.height = 256;
+    c.getContext('2d').drawImage(img, (img.naturalWidth - lado) / 2, (img.naturalHeight - lado) / 2, lado, lado, 0, 0, 256, 256);
+    return new Promise((ok, falha) =>
+      c.toBlob((b) => (b ? ok(b) : falha(new Error('Não consegui preparar a foto.'))), 'image/jpeg', 0.82));
+  }
+  function trocarFoto(id, arquivo) {
+    if (!arquivo) return;
+    if (!arquivo.type.startsWith('image/')) return aviso('Escolha um arquivo de imagem.', true);
+    executar(async () => { await api.enviarFoto(id, await reduzirFoto(arquivo)); }, 'Foto atualizada.');
+  }
+
+  // Títulos agrupados por pessoa: pela conta, quando existe, ou pelo nome do cadastro esperado.
+  const chaveCampeao = (c) => c.user_id || 'n:' + String(c.nome_esperado).toLowerCase();
+  const nomeCampeao = (c) => (c.user_id && (perfilDe(c.user_id) || {}).nome) || c.nome_esperado;
+  const trofeus = (n) => '🏆'.repeat(n);
+
+  function telaCampeoes() {
+    if (!torneiosDados) return carregandoCartao;
+    const { torneios, campeoes } = torneiosDados;
+    if (!torneios.length)
+      return '<section class="cartao"><h2>Campeões</h2><p class="vazio">Nenhum torneio cadastrado ainda.</p></section>';
+
+    const galeria = new Map();
+    campeoes.forEach((c) => {
+      const k = chaveCampeao(c);
+      const g = galeria.get(k) || { nome: nomeCampeao(c), user_id: c.user_id, titulos: 0 };
+      g.titulos++;
+      galeria.set(k, g);
+    });
+    const lista = [...galeria.values()].sort((a, b) => b.titulos - a.titulos || a.nome.localeCompare(b.nome, 'pt-BR'));
+    const nomeHtml = (g) => (g.user_id
+      ? `<button class="link" data-acao="ver-perfil" data-id="${esc(g.user_id)}">${esc(g.nome)}</button>`
+      : esc(g.nome));
+    const edicoes = [...torneios].sort((a, b) => b.id - a.id);
+
+    return `
+      <section class="cartao"><h2>Galeria de campeões<span>${torneios.length} ${torneios.length === 1 ? 'edição' : 'edições'}</span></h2>
+        <ul class="lista sem-numero">${lista.map((g) => `<li class="${g.user_id && g.user_id === dados.eu ? 'eu' : ''}">
+          ${avatar(g.user_id ? perfilDe(g.user_id) : { nome: g.nome })}
+          <span class="nome">${nomeHtml(g)}<small class="quando">${g.titulos} ${g.titulos === 1 ? 'título' : 'títulos'}</small></span>
+          <span class="trofeus" aria-label="${g.titulos} ${g.titulos === 1 ? 'título' : 'títulos'}">${trofeus(g.titulos)}</span>
+        </li>`).join('')}</ul>
+        <p class="nota">Cada 🏆 é um título. Reservas que jogaram pelo time campeão também contam.</p>
+      </section>
+      <section class="cartao"><h2>Edições</h2>
+        ${edicoes.map((t) => {
+          const time = campeoes.filter((c) => c.torneio_id === t.id)
+            .sort((a, b) => Number(a.reserva) - Number(b.reserva) || nomeCampeao(a).localeCompare(nomeCampeao(b), 'pt-BR'));
+          return `<h3 class="faixa-titulo">🏆 ${esc(t.nome)}</h3>
+            <p class="time-campeao">${time.map((c) => esc(nomeCampeao(c)) + (c.reserva ? ` <small>(${esc(c.observacao || 'reserva')})</small>` : '')).join(' · ')}</p>`;
+        }).join('')}
       </section>`;
   }
 
@@ -830,7 +1138,22 @@
     const proprio = id === dados.eu;
     if (!p) return '<section class="cartao"><p class="vazio">Jogador não encontrado.</p></section>';
     const voltar = proprio ? '' : '<button class="link" data-acao="meu-perfil">← Voltar ao meu perfil</button>';
-    const cabecalho = `<section class="cartao"><h2>${esc(p.nome)}${proprio ? ' (você)' : ''}<span>${p.tipo === 'mensalista' ? 'Mensalista' : 'Diarista'}${p.goleiro ? ' · Goleiro fixo' : ''}</span></h2>`;
+    const podeFoto = proprio || eu().admin;
+    const temFoto = !!fotoUrl(p);
+    const cabecalho = `<section class="cartao"><div class="perfil-topo">${avatar(p, 'grande')}<div class="perfil-id">
+      <h2>${esc(p.nome)}${proprio ? ' (você)' : ''}<span>${p.tipo === 'mensalista' ? 'Mensalista' : 'Diarista'}${p.goleiro ? ' · Goleiro fixo' : ''}</span></h2>
+      <p class="time-coracao">${p.time ? `${emblemaTime(p.time)} ${esc(p.time)}` : '<span class="nota">Time do coração não informado</span>'}
+        ${podeFoto ? `<button class="link" data-acao="trocar-time" data-id="${esc(p.id)}">${p.time ? 'Trocar' : 'Informar'}</button>` : ''}</p>
+      ${perfilIdade || podeFoto ? `<p class="time-coracao">${perfilIdade
+          ? `🎂 ${perfilIdade.idade} anos${perfilIdade.aniversario_hoje ? ' · <strong>Aniversário hoje! 🎉</strong>' : ''}`
+          : '<span class="nota">Data de nascimento não informada</span>'}
+        ${podeFoto && perfilNascimento ? `<span class="nota">${esc(fmtDataCurta(perfilNascimento))}</span>` : ''}
+        ${podeFoto ? `<button class="link" data-acao="trocar-nascimento" data-id="${esc(p.id)}">${perfilNascimento ? 'Trocar' : 'Informar'}</button>` : ''}</p>` : ''}
+      ${podeFoto ? `<div class="botoes-foto">
+        <label class="botao-arquivo">${temFoto ? 'Trocar foto' : 'Colocar foto'}<input type="file" accept="image/*" data-foto="${esc(p.id)}" hidden></label>
+        ${temFoto ? `<button class="pequeno" data-acao="remover-foto" data-id="${esc(p.id)}">Remover</button>` : ''}
+      </div>` : ''}
+    </div></div>`;
     const conta = proprio ? `<section class="cartao"><h2>Minha conta</h2>
         <button class="link" data-acao="trocar-senha">Trocar minha senha</button><br>
         <button class="link" data-acao="sair">Sair da conta</button>
@@ -843,9 +1166,48 @@
       gols: linhas.reduce((t, l) => t + l.gols, 0),
       assistencias: linhas.reduce((t, l) => t + l.assistencias, 0),
     });
-    const temporada = soma(perfilLinhas.filter((l) => l.data.startsWith(String(ano))));
-    const carreira = soma(perfilLinhas);
+    const doAno = (perfilAnos || []).find((a) => a.ano === ano) || { jogos: 0, gols: 0, assistencias: 0 };
+    const temporada = { jogos: doAno.jogos, gols: doAno.gols, assistencias: doAno.assistencias };
+    const carreira = (perfilAnos || []).reduce((t, a) => ({
+      jogos: t.jogos + a.jogos, gols: t.gols + a.gols, assistencias: t.assistencias + a.assistencias,
+    }), { jogos: 0, gols: 0, assistencias: 0 });
     const posicao = (criterio) => (rankingOrdenado(ano, criterio).find((l) => l.user_id === id) || {}).posicao;
+    const as = Logica.assiduidade({ linhas: perfilLinhas, partidas: partidasSumula, ano });
+
+    // Selos do perfil: conquistas da temporada, marcas da carreira e assiduidade.
+    const selos = [];
+    const meusTitulos = torneiosDados
+      ? torneiosDados.campeoes.filter((c) => c.user_id === id)
+        .map((c) => ({ ...c, torneio: torneiosDados.torneios.find((t) => t.id === c.torneio_id) }))
+        .filter((c) => c.torneio).sort((a, b) => b.torneio_id - a.torneio_id)
+      : [];
+    if (meusTitulos.length)
+      selos.push(['🏆', `${meusTitulos.length} ${meusTitulos.length === 1 ? 'título' : 'títulos'}`,
+        'Campeão em: ' + meusTitulos.map((c) => c.torneio.nome).join(', ')]);
+    const posG = temporada.gols > 0 ? posicao('gols') : null;
+    const posA = temporada.assistencias > 0 ? posicao('assistencias') : null;
+    if (posG === 1) selos.push(['⚽', `Artilheiro ${ano}`, `Maior goleador de ${ano}`]);
+    else if (posG && posG <= 3) selos.push(['⚽', `${posG}º artilheiro`, `${posG}º em gols em ${ano}`]);
+    if (posA === 1) selos.push(['👟', `Garçom ${ano}`, `Líder de assistências em ${ano}`]);
+    else if (posA && posA <= 3) selos.push(['👟', `${posA}º em assistências`, `${posA}º em assistências em ${ano}`]);
+    // Títulos de anos anteriores: só o 1º lugar, para não encher o perfil.
+    (perfilAnos || []).filter((a) => a.ano < ano && rankings[a.ano]).sort((x, y) => y.ano - x.ano).forEach((a) => {
+      const pg = (rankingOrdenado(a.ano, 'gols').find((l) => l.user_id === id) || {}).posicao;
+      const pa = (rankingOrdenado(a.ano, 'assistencias').find((l) => l.user_id === id) || {}).posicao;
+      if (pg === 1 && a.gols > 0) selos.push(['⚽', `Artilheiro ${a.ano}`, `Maior goleador de ${a.ano}`]);
+      if (pa === 1 && a.assistencias > 0) selos.push(['👟', `Garçom ${a.ano}`, `Líder de assistências em ${a.ano}`]);
+    });
+    const marco = (n) => [500, 300, 200, 100, 50].find((m) => n >= m);
+    const marcoG = marco(carreira.gols), marcoA = marco(carreira.assistencias);
+    if (marcoG) selos.push(['🎯', `${marcoG}+ gols`, `Mais de ${marcoG} gols na carreira`]);
+    if (marcoA) selos.push(['🤝', `${marcoA}+ assistências`, `Mais de ${marcoA} assistências na carreira`]);
+    if (as.sequenciaAtual >= 3) selos.push(['🔥', `${as.sequenciaAtual} jogos seguidos`, 'Sequência atual de presença']);
+    if (as.partidas >= 4 && as.percentual >= 90) selos.push(['📅', 'Presença garantida', `${as.percentual}% de presença em ${ano}`]);
+    if (p.goleiro) selos.push(['🧤', 'Goleiro fixo', 'Goleiro fixo da pelada']);
+    const blocoSelos = selos.length
+      ? `<div class="selos">${selos.map(([icone, texto, dica]) =>
+          `<span class="selo" title="${esc(dica)}"><span aria-hidden="true">${icone}</span> ${esc(texto)}</span>`).join('')}</div>`
+      : '';
     const numeros = (n) => `<div class="numeros">
       <div><strong>${n.jogos}</strong><span>Jogos</span></div>
       <div><strong>${n.gols}</strong><span>Gols</span></div>
@@ -853,12 +1215,15 @@
     const ultimas = [...perfilLinhas].sort((a, b) => b.data.localeCompare(a.data)).slice(0, 10);
     return `${voltar}
       ${cabecalho}
+        ${blocoSelos}
         <p class="nota">Temporada ${ano}</p>
         ${numeros(temporada)}
         ${temporada.jogos ? `<p class="nota">No ranking de ${ano}: ${posicao('gols')}º em gols e ${posicao('assistencias')}º em assistências.</p>` : ''}
       </section>
+      ${meusTitulos.length ? `<section class="cartao"><h2>Títulos<span>${trofeus(meusTitulos.length)}</span></h2>
+        <ul class="lista sem-numero">${meusTitulos.map((c) => `<li><span class="nome">🏆 ${esc(c.torneio.nome)}${c.reserva ? ` <small class="quando">${esc(c.observacao || 'reserva')}</small>` : ''}</span></li>`).join('')}</ul>
+      </section>` : ''}
       ${(() => {
-        const as = Logica.assiduidade({ linhas: perfilLinhas, partidas: partidasSumula, ano });
         if (!as.partidas) return '';
         return `<section class="cartao"><h2>Assiduidade<span>${ano}</span></h2>
           <div class="numeros">
@@ -886,8 +1251,15 @@
     const jogadores = Object.keys(sumulaValores).map(perfilDe).filter(Boolean)
       .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
     const fora = dados.perfis.filter((p) => !sumulaValores[p.id]);
-    const campo = (id, nome, rotulo) => `<label class="mini">${rotulo}
-      <input type="number" inputmode="numeric" min="0" max="99" data-sumula="${esc(id)}" data-campo="${nome}" value="${sumulaValores[id][nome]}"></label>`;
+    // Campo com botões − e + sempre visíveis (no celular as setinhas do campo numérico não aparecem).
+    const campo = (id, nome, rotulo) => {
+      const botao = (d, sinal, txt) => `<button type="button" class="passo-btn" data-acao="sumula-passo" data-id="${esc(id)}" data-campo="${nome}" data-d="${d}" aria-label="${txt} ${rotulo.toLowerCase()}">${sinal}</button>`;
+      return `<div class="passo"><span>${rotulo}</span><div class="passo-controle">
+        ${botao(-1, '−', 'Diminuir')}
+        <input type="number" inputmode="numeric" min="0" max="99" data-sumula="${esc(id)}" data-campo="${nome}" value="${sumulaValores[id][nome]}" aria-label="${rotulo}">
+        ${botao(1, '+', 'Aumentar')}
+      </div></div>`;
+    };
     return `
       <section class="cartao"><h2>Súmula<span>gols e assistências</span></h2>
         <label>Partida
@@ -896,9 +1268,9 @@
         </label>
         <p class="nota">${sumula.stats.length ? 'Esta partida já tem súmula salva; alterar e salvar substitui os números.' : 'Lista inicial: quem estava convocado. Tire quem faltou e acrescente quem jogou.'}</p>
         ${jogadores.length ? jogadores.map((p) => `<div class="linha-sumula">
-          <span class="nome">${esc(p.nome)}</span>
-          ${campo(p.id, 'gols', 'Gols')}${campo(p.id, 'assistencias', 'Assist.')}
-          <button class="pequeno" data-acao="sumula-tirar" data-id="${esc(p.id)}" aria-label="Tirar ${esc(p.nome)} da súmula">Tirar</button>
+          <div class="linha-sumula-topo"><span class="nome">${esc(p.nome)}</span>
+          <button class="pequeno" data-acao="sumula-tirar" data-id="${esc(p.id)}" aria-label="Tirar ${esc(p.nome)} da súmula">Tirar</button></div>
+          <div class="linha-sumula-campos">${campo(p.id, 'gols', 'Gols')}${campo(p.id, 'assistencias', 'Assist.')}</div>
         </div>`).join('') : '<p class="vazio">Nenhum jogador na súmula.</p>'}
         ${fora.length ? `<label>Acrescentar jogador
           <select data-mudar="sumula-add"><option value="">Escolha…</option>${fora.map((p) => `<option value="${esc(p.id)}">${esc(p.nome)}</option>`).join('')}</select>
@@ -993,7 +1365,10 @@
     const meu = eu();
     const a = alocacao();
     let situacao;
-    if (meu.tipo === 'mensalista') {
+    if (meu.goleiro) {
+      situacao = `<p><span class="etiqueta ok">Isento</span></p>
+        <p class="nota">Goleiro fixo não paga mensalidade nem diária.</p>`;
+    } else if (meu.tipo === 'mensalista') {
       const pago = pagoMensal(meu.id);
       const extra = pago ? 0 : Logica.multaMensalidade({ mes: mesDaPartida(), hoje: hojeSP(), config });
       situacao = `<p>Mensalidade de ${esc(fmtMes(mesDaPartida()))}: <strong>${fmtValor(Number(config.valor_mensal) + extra)}</strong></p>
@@ -1009,7 +1384,7 @@
           : '<p class="nota">Você só paga quando for convocado para jogar.</p>'}`;
     }
     return `
-      <section class="cartao"><h2>Minha situação<span>${meu.tipo === 'mensalista' ? 'Mensalista' : 'Diarista'}</span></h2>${situacao}</section>
+      <section class="cartao"><h2>Minha situação<span>${meu.goleiro ? 'Goleiro fixo' : meu.tipo === 'mensalista' ? 'Mensalista' : 'Diarista'}</span></h2>${situacao}</section>
       ${(() => {
         const minhas = dados.multas.filter((m) => m.user_id === meu.id);
         if (!minhas.length) return '';
@@ -1033,12 +1408,17 @@
     let corpo;
 
     if (adminAba === 'pagamentos') {
-      const linha = (p, pago, acao) => `<li><span class="nome">${esc(p.nome)}</span>
+      // Goleiro fixo é isento: continua na lista, mas com a etiqueta "Isento" e sem botão de pagamento.
+      const linha = (p, pago, acao) => p.goleiro
+        ? `<li><span class="nome">${esc(p.nome)}</span><span class="etiqueta cinza">Isento</span></li>`
+        : `<li><span class="nome">${esc(p.nome)}</span>
         <span class="etiqueta ${pago ? 'ok' : 'pendente'}">${pago ? 'Pago' : 'Pendente'}</span>
         <button class="pequeno" data-acao="${acao}" data-id="${esc(p.id)}">${pago ? 'Desfazer' : 'Marcar pago'}</button></li>`;
       const mensalistas = perfis.filter((p) => p.tipo === 'mensalista');
       const diaristas = (a.passouCorte ? [...a.jogadores, ...a.goleiros] : []).map((i) => i.perfil).filter((p) => p.tipo === 'diarista');
-      const pagos = mensalistas.filter((p) => pagoMensal(p.id)).length;
+      const cobrados = mensalistas.filter((p) => !p.goleiro);
+      const isentos = mensalistas.length - cobrados.length;
+      const pagos = cobrados.filter((p) => pagoMensal(p.id)).length;
       const extraHoje = Logica.multaMensalidade({ mes: mesDaPartida(), hoje: hojeSP(), config });
       corpo = `
         ${inadimplentesAnterior.length ? `<section class="cartao"><h2>Mensalidade de ${esc(fmtMes(mesAnterior()))} em aberto<span>${inadimplentesAnterior.length}</span></h2>
@@ -1047,7 +1427,7 @@
           <button class="largo" data-acao="rebaixar">Transformar em diaristas</button>
         </section>` : ''}
         ${extraHoje ? `<p class="faixa">Mensalidade em atraso: quem for marcado como pago hoje paga ${fmtValor(Number(config.valor_mensal) + extraHoje)} (${fmtValor(extraHoje)} de multa, lançada automaticamente).</p>` : ''}
-        <section class="cartao"><h2>Mensalidades de ${esc(fmtMes(mesDaPartida()))}<span>${pagos}/${mensalistas.length} pagas</span></h2>
+        <section class="cartao"><h2>Mensalidades de ${esc(fmtMes(mesDaPartida()))}<span>${pagos}/${cobrados.length} pagas${isentos ? ` · ${isentos} ${isentos === 1 ? 'isento' : 'isentos'}` : ''}</span></h2>
           ${mensalistas.length ? `<ol class="lista">${mensalistas.map((p) => linha(p, pagoMensal(p.id), 'pago-mensal')).join('')}</ol>` : '<p class="vazio">Nenhum mensalista cadastrado.</p>'}
         </section>
         <section class="cartao"><h2>Diárias de ${fmtDiaMes(partida.inicio)}<span>${diaristas.length}</span></h2>
@@ -1093,8 +1473,8 @@
         <label>Chave Pix<input name="chave_pix" maxlength="120" value="${esc(config.chave_pix)}"></label>
         ${config.multa_mensal_apos_10 === undefined ? '' : `
         <h3 class="faixa-titulo">Mensalidade em atraso (vence dia 10)</h3>
-        <label>Multa do dia 11 ao dia 20 (R$)<input name="multa_mensal_apos_10" type="number" min="0" step="0.01" required value="${esc(config.multa_mensal_apos_10)}"></label>
-        <label>Multa depois do dia 20 (R$)<input name="multa_mensal_apos_20" type="number" min="0" step="0.01" required value="${esc(config.multa_mensal_apos_20)}"></label>
+        <label>Multa do dia 11 ao dia 15 (R$)<input name="multa_mensal_apos_10" type="number" min="0" step="0.01" required value="${esc(config.multa_mensal_apos_10)}"></label>
+        <label>Multa a partir do dia 16 (R$)<input name="multa_mensal_apos_20" type="number" min="0" step="0.01" required value="${esc(config.multa_mensal_apos_20)}"></label>
         <label class="marca"><input type="checkbox" name="rebaixar_automatico" ${config.rebaixar_automatico ? 'checked' : ''}>Na virada do mês, transformar automaticamente em diarista quem não pagou</label>
         <h3 class="faixa-titulo">Multas de presença (0 = desligada)</h3>
         <label>Falta sem tirar o nome da lista (R$)<input name="multa_falta" type="number" min="0" step="0.01" required value="${esc(config.multa_falta)}"></label>
@@ -1103,6 +1483,63 @@
       </form>`;
     }
     return `<div class="subabas quebra">${sub('pagamentos', 'Pagamentos')}${sub('multas', 'Multas')}${sub('jogadores', 'Jogadores')}${sub('sumula', 'Súmula')}${sub('financeiro', 'Financeiro')}${sub('historico', 'Histórico')}${sub('relatorios', 'Relatórios')}${sub('config', 'Ajustes')}</div>${corpo}`;
+  }
+
+  // ---------- Manual da pelada (texto fixo da Organização) ----------
+  // Cada seção: [título, itens]. Item que começa com '## ' vira subtítulo; o resto vira tópico da lista.
+  const MANUAL = [
+    ['👥 Participantes', ['Vagas de mensalista são limitadas.', 'Novas vagas seguem a ordem da fila de espera.',
+      'Diaristas participam mediante autorização da Organização.', 'Diária: R$ 20,00.']],
+    ['💰 Mensalidade', ['R$ 70,00 por mês.', 'Vencimento: dia 10.',
+      '## Multas', 'Dias 11 a 15: R$ 5,00.', 'Dias 16 a 20: R$ 10,00.',
+      '## Após dia 20', 'Não joga.', '## Após dia 30', 'Perde a vaga de mensalista.']],
+    ['✅ Presença', ['Confirmar presença até 17h.',
+      'Até 17h o jogador pode confirmar, cancelar ou alterar sua situação livremente.',
+      'Após 17h, as vagas disponíveis poderão ser ocupadas por diaristas autorizados.',
+      'Confirmou e faltou: multa de R$ 5,00, salvo se avisar a ausência antes dos jogos.',
+      'Cancelou após 17h: multa de R$ 5,00.',
+      'Compareceu sem confirmar: multa de R$ 5,00 e joga apenas se houver vaga.',
+      'Quem confirmar presença após 17h jogará somente se ainda houver vaga disponível.',
+      'O jogador atrasado entra após quem estiver aguardando para jogar.']],
+    ['📅 Afastamento', ['Deve ser comunicado previamente à Organização.', 'Até 2 meses sem cobrança de mensalidade.',
+      'Quem não comunicar continuará responsável pelo pagamento.']],
+    ['⚽ Partidas', ['Duração: 10 minutos.', 'Com 4 times, quem sofrer 2 gols de diferença deixa o campo.',
+      'Quem disputar 3 partidas consecutivas deverá sair para garantir o rodízio.']],
+    ['🎽 Equipamentos', ['Colete oficial obrigatório.', 'Esqueceu o colete: R$ 5,00.', 'Proibido jogar descalço.',
+      'Proibido jogar em visível estado de embriaguez.',
+      'Proibido jogar com aliança, cordão, relógio, brincos ou qualquer objeto que ofereça risco aos participantes.']],
+    ['🥅 Goleiros', ['Proibido usar as mãos em recuo voluntário com os pés realizado por companheiro de equipe.']],
+    ['🚫 Carrinho', ['Carrinho é falta.', 'Carrinho na área é pênalti.']],
+    ['✋ Mão na bola', ['Toda mão é falta, salvo braço colado ao corpo ou desvio prévio no próprio jogador.',
+      'Dentro da área: pênalti.',
+      'Mão ocorrida no campo de defesa do time que sofreu a infração: cobrança do local da infração.',
+      'Mão ocorrida no campo de ataque do time que sofreu a infração: cobrança na linha do meio-campo, na mesma direção lateral em que ocorreu a infração.',
+      'O goleiro permanece na linha do gol.', 'Os demais jogadores ficam atrás da linha da bola.',
+      'O cobrador pode chutar direto para o gol ou tocar para companheiro posicionado atrás da bola.']],
+    ['🥅 Cobranças', ['Faltas em dois toques.', 'Laterais com as mãos.', 'Escanteios com os pés.']],
+    ['🤝 Convivência', ['Respeito, espírito esportivo e bom senso são obrigatórios.',
+      'Panelinhas podem ser desfeitas pela Organização.']],
+    ['⚠️ Penalidades', ['Advertência.', 'Suspensão.', 'Exclusão.']],
+  ];
+
+  function telaManual() {
+    const secao = ([titulo, itens]) => {
+      let html = `<section class="cartao manual"><h2>${esc(titulo)}</h2>`;
+      let lista = [];
+      const fechar = () => { if (lista.length) html += `<ul>${lista.join('')}</ul>`; lista = []; };
+      for (const it of itens) {
+        if (it.startsWith('## ')) { fechar(); html += `<h3>${esc(it.slice(3))}</h3>`; }
+        else lista.push(`<li>${esc(it)}</li>`);
+      }
+      fechar();
+      return html + '</section>';
+    };
+    return `
+      <section class="cartao manual manual-capa"><h2>⚽ Manual da Pelada de Quarta</h2><p>🍻 Futebol, resenha e amizade</p></section>
+      ${MANUAL.map(secao).join('')}
+      <section class="cartao manual"><h2>🏆 Regra de ouro</h2><p>Não complique a vida da Organização nem a diversão dos demais.</p></section>
+      <section class="cartao manual"><h2>📌 Casos omissos</h2><p>Serão resolvidos pela Organização da Pelada.</p></section>
+      <p class="manual-fim">⚽ Faça chuva ou faça sol! 🍻</p>`;
   }
 
   function render() {
@@ -1115,9 +1552,9 @@
     document.title = dados.config.nome_grupo;
     const botaoAba = (v, t) => `<button class="${aba === v ? 'ativa' : ''}" data-acao="aba" data-v="${v}">${t}</button>`;
     $app.innerHTML = `
-      <header class="topo"><img class="logo" src="logo.webp" alt=""><div><h1>${esc(dados.config.nome_grupo)}</h1><small>Olá, ${esc(meu.nome)}</small></div></header>
+      <header class="topo"><img class="logo" src="logo.webp" alt=""><div><h1>${esc(dados.config.nome_grupo)}</h1><small>Olá, ${esc(meu.nome)}</small></div><button class="botao-manual ${aba === 'manual' ? 'ativa' : ''}" data-acao="aba" data-v="manual">📖 Manual</button></header>
       ${DEMO ? '<div class="faixa">Modo demonstração: os dados ficam só neste aparelho. <button class="link" data-acao="reiniciar-demo">Recomeçar do zero</button></div>' : ''}
-      ${aba === 'jogo' ? telaJogo() : aba === 'ranking' ? telaRanking() : aba === 'pagamento' ? telaPagamento() : aba === 'perfil' ? telaPerfil() : telaAdmin()}
+      ${aba === 'manual' ? telaManual() : aba === 'jogo' ? telaJogo() : aba === 'ranking' ? telaRanking() : aba === 'pagamento' ? telaPagamento() : aba === 'perfil' ? telaPerfil() : telaAdmin()}
       <nav class="abas">${botaoAba('jogo', 'Jogo')}${botaoAba('ranking', 'Ranking')}${botaoAba('pagamento', 'Pagamento')}${botaoAba('perfil', 'Perfil')}${meu.admin ? botaoAba('admin', 'Organizar') : ''}</nav>`;
   }
 
@@ -1134,9 +1571,33 @@
       if (aba === 'admin') abrirAdminAba();
     },
     'admin-aba': (b) => { adminAba = b.dataset.v; render(); abrirAdminAba(); },
-    'ranking-ordem': (b) => { rankingOrdem = b.dataset.v; render(); },
+    'ranking-ordem': (b) => {
+      rankingOrdem = b.dataset.v;
+      render();
+      if (rankingOrdem === 'campeoes' && !torneiosDados) carregarTorneios();
+    },
     'ver-perfil': (b) => { perfilId = b.dataset.id; aba = 'perfil'; render(); window.scrollTo(0, 0); carregarPerfil(); },
     'meu-perfil': () => { perfilId = null; render(); carregarPerfil(); },
+    'trocar-nascimento': (b) => {
+      const atual = perfilNascimento ? fmtDataCurta(perfilNascimento) : '';
+      const txt = prompt('Data de nascimento (DD/MM/AAAA):', atual);
+      if (txt === null) return;
+      const m = txt.trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+      const iso = m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : '';
+      const dt = new Date(iso + 'T12:00:00Z');
+      const valida = m && !isNaN(dt) && dt.toISOString().slice(0, 10) === iso;
+      if (!valida) return aviso('Data inválida. Use o formato DD/MM/AAAA, por exemplo 15/03/1990.', true);
+      if (iso < '1930-01-01' || iso > hojeSP()) return aviso('Confira o ano da data de nascimento.', true);
+      executar(() => api.salvarNascimento(b.dataset.id, iso), 'Data de nascimento salva.').then(carregarPerfil);
+    },
+    'trocar-time': (b) => {
+      const p = perfilDe(b.dataset.id);
+      const time = prompt('Qual é o time do coração? (ex.: Flamengo, Vasco, Fluminense, Botafogo)', p.time || '');
+      if (time === null) return;
+      const limpo = time.trim().slice(0, 40);
+      if (!limpo) return aviso('Escreva o nome do time.', true);
+      executar(() => api.salvarTime(p.id, limpo), 'Time atualizado.');
+    },
     'trocar-senha': () => {
       const senha = prompt('Digite a nova senha (mínimo de 6 caracteres):');
       if (senha === null) return;
@@ -1144,6 +1605,14 @@
       executar(() => api.novaSenha(senha), 'Senha alterada.');
     },
     'sumula-tirar': (b) => { delete sumulaValores[b.dataset.id]; render(); },
+    'sumula-passo': (b) => {
+      const v = sumulaValores[b.dataset.id];
+      if (!v) return;
+      v[b.dataset.campo] = Math.min(99, Math.max(0, (v[b.dataset.campo] || 0) + Number(b.dataset.d)));
+      // Atualiza só o campo, sem redesenhar a tela (a rolagem não pula).
+      const input = b.parentElement.querySelector('input');
+      if (input) input.value = v[b.dataset.campo];
+    },
     'salvar-sumula': () => {
       const linhas = Object.entries(sumulaValores).map(([user_id, v]) => ({ user_id, gols: v.gols, assistencias: v.assistencias }));
       const partidaId = sumula.partidaId;
@@ -1165,15 +1634,20 @@
       const a = alocacao();
       const convocado = [...a.jogadores, ...a.goleiros].some((i) => i.user_id === dados.eu);
       const multa = a.passouCorte && convocado ? Number(dados.config.multa_saida || 0) : 0;
-      if (confirm('Cancelar sua presença? Se confirmar de novo depois, você volta para o fim da fila.'
+      if (confirm('Avisar que você está fora? Você sai da lista; se confirmar de novo depois, volta para o fim da fila.'
         + (multa ? `\n\nAtenção: sair da lista depois das 17h gera multa de ${fmtValor(multa)}.` : '')))
-        executar(() => api.cancelar(dados.partida.id, dados.eu));
+        executar(() => api.fora(dados.partida.id, dados.eu), 'Pronto: você está na lista de quem não vai.');
     },
+    'fora': () => executar(() => api.fora(dados.partida.id, dados.eu), 'Pronto: você está na lista de quem não vai.'),
     'remover': (b) => {
       const p = perfilDe(b.dataset.id);
       if (confirm(`Tirar ${p.nome} da lista desta partida?`)) executar(() => api.cancelar(dados.partida.id, p.id));
     },
     'incluir': (b) => executar(() => api.confirmar(dados.partida.id, b.dataset.id)),
+    'remover-foto': (b) => {
+      if (!confirm('Remover a foto deste perfil?')) return;
+      executar(() => api.removerFoto(b.dataset.id), 'Foto removida.');
+    },
     'redefinir-senha': (b) => {
       const p = perfilDe(b.dataset.id);
       const senha = prompt(`Nova senha para ${p.nome} (mínimo de 6 caracteres). Depois, avise a pessoa.`);
@@ -1252,6 +1726,7 @@
 
   $app.addEventListener('change', (e) => {
     const el = e.target;
+    if (el.dataset.foto) { trocarFoto(el.dataset.foto, el.files && el.files[0]); el.value = ''; return; }
     if (el.dataset.mudar === 'ranking-ano') { rankingAno = Number(el.value); render(); if (!rankings[rankingAno]) carregarRanking(rankingAno); return; }
     if (el.dataset.mudar === 'sumula-partida') { carregarSumula(sumula.partidas.find((p) => String(p.id) === el.value).id); return; }
     if (el.dataset.mudar === 'sumula-add') { if (el.value) { sumulaValores[el.value] = { gols: 0, assistencias: 0 }; render(); } return; }
@@ -1300,7 +1775,7 @@
         await api.entrar(loginParaEmail(f.email), f.senha);
       } else if (authModo === 'cadastrar') {
         if (f.email.includes('@')) throw new Error('Informe o número do WhatsApp com DDD, por exemplo (21) 99999-8888.');
-        const r = await api.cadastrar(f.nome.trim(), loginParaEmail(f.email), f.senha);
+        const r = await api.cadastrar(f.nome.trim(), loginParaEmail(f.email), f.senha, (f.time || '').trim().slice(0, 40));
         if (r === 'confirmar') {
           authModo = 'entrar';
           aviso('Conta criada. Confirme pelo link que enviamos ao seu e-mail e depois entre.');

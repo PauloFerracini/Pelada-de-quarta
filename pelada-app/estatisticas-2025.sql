@@ -1,0 +1,63 @@
+-- Totais de gols e assistências de 2025 (importados de outra base) para o ranking e o perfil.
+-- Cole este arquivo inteiro em: Supabase > SQL Editor > New query > Run.
+-- Precisa do estatisticas-anuais.sql já rodado. Pode rodar de novo sem duplicar.
+
+insert into public.estatisticas_anuais (ano, nome_planilha, nome_esperado, user_id, gols, assistencias)
+select 2025, v.planilha, v.esperado,
+       (select p.id from public.perfis p where lower(p.nome) = lower(v.esperado) limit 1),
+       v.g, v.a
+from (values
+  ('Gabriel Assis', 'Jatinho', 93, 43),
+  ('Matheus Freitas De Carvalho', 'Lekinho', 81, 65),
+  ('Julio Junior', 'Julio', 61, 60),
+  ('Lucas Oliveira', 'LC Oliveira', 59, 57),
+  ('Paulo Ferracini', 'Ferracini', 57, 39),
+  ('Ewerton Lopes', 'Lopes', 53, 30),
+  ('Gilson Oliveira Da Silva Junior', 'Junior24', 42, 25),
+  ('Lucas Ribeiro', 'Lc Ribeiro', 41, 26),
+  ('Gabriel Portugal', 'Portugal', 39, 32),
+  ('Marcus Rodrigues', 'Marcus', 35, 16),
+  ('Alexandre Pereira Schubert', 'XANDÃO', 35, 7),
+  ('Ryan Gonçalves Parahyba', 'Ryan Parahyba', 33, 11),
+  ('Matheus Carvalho', 'Matheus Carvalho', 29, 44),
+  ('Wellington Barros Vieira', 'Wellington', 27, 35),
+  ('Flavio Fernandes', 'Flavio', 26, 20),
+  ('Gabriel Mourão', 'Mourão', 25, 17),
+  ('Alex Duarte', 'Lukaku (Alex Duarte)', 24, 13),
+  ('Alessandro Jorge F Da Silva Jr', 'Alessandro Jorge', 22, 11),
+  ('Hudson Coutinho', 'Hudson Coutinho', 20, 13),
+  ('Taciano Ricardo', 'Taciuno Taxi', 18, 6),
+  ('Rodrigo Ribeiro', 'Rodrigo Pet', 18, 17),
+  ('Preto', 'Preto', 16, 34),
+  ('Herminio R S Junior', 'Herminio Junior Quick', 13, 8),
+  ('Erick BARBOSA', 'Erick Barbosa', 13, 9),
+  ('Carlos Henrique', 'Carlos Henrique', 13, 8),
+  ('Andre Alves', 'Dedeco71', 11, 16),
+  ('Yuri Viegas', 'Yuri', 10, 6),
+  ('Santiago Velez', 'Santiago Velez', 8, 11),
+  ('Igor Moreira', 'Igor Moreira', 8, 8),
+  ('Lincoln Quintanilha', 'Lincoln Quintanilha', 8, 9),
+  ('Daniel Pimenta De Souza', 'Daniel Pimenta', 7, 8),
+  ('Leo Mattos', 'Leo Mattos', 7, 4),
+  ('Claudinho Santos', 'CL', 7, 6),
+  ('Enzo Viegas Poci', 'Enzo Viegas Poci', 6, 16),
+  ('Alex', 'S77', 6, 8),
+  ('Raul Gomes', 'Raul Gomes', 6, 1),
+  ('Anderson Mattos', 'Anderson', 4, 8),
+  ('Ricardo Marcolino Ferreira', 'Ricardo Marcolino', 4, 5),
+  ('Neto Salsa', 'Neto Salsa', 4, 1),
+  ('Vinicius Pedro', 'Filezin', 3, 1),
+  ('Nícollas Falcão', 'Nícollas Falcão', 2, 0),
+  ('Pedro Barcelos', 'Pedro Barcelos', 1, 6),
+  ('Marcelo Tinoco', 'Marcelocp2', 1, 2),
+  ('Sampaio', 'Sampaio', 1, 1),
+  ('Luiz Felipe', 'Luiz Felipe', 0, 7),
+  ('Antonio Carlos Sabino De Souza', 'Carlos Beto', 0, 2),
+  ('Gabriel André', 'Gabriel Andre', 0, 2),
+  ('Pedro Costa', 'Pedro Costa', 0, 1)
+) as v(planilha, esperado, g, a)
+on conflict (ano, nome_planilha) do update set
+  nome_esperado = excluded.nome_esperado,
+  user_id = excluded.user_id,
+  gols = excluded.gols,
+  assistencias = excluded.assistencias;

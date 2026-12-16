@@ -5,8 +5,12 @@ node_modules/
 whatsapp-bot/sessao/
 whatsapp-bot/config.json
 whatsapp-bot/envios.log
+whatsapp-bot/enviadas.json
 
 # Arquivos locais
 .claude/
 .env
 *.log
+
+# Arquivos locais do programa do Netlify
+.netlify/

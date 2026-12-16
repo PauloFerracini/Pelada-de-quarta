@@ -52,13 +52,13 @@
 
   /**
    * Acréscimo da mensalidade do mês `mes` ('AAAA-MM') se fosse paga em `hoje` ('AAAA-MM-DD'):
-   * até o dia 10, nada; do dia 11 ao 20, o primeiro acréscimo; depois do dia 20 (ou em mês
+   * até o dia 10, nada; do dia 11 ao 15, o primeiro acréscimo; a partir do dia 16 (ou em mês
    * já encerrado), o segundo.
    */
   function multaMensalidade({ mes, hoje, config }) {
     const mesHoje = hoje.slice(0, 7), dia = Number(hoje.slice(8, 10));
     if (mes > mesHoje) return 0;
-    if (mes < mesHoje || dia > 20) return Number(config.multa_mensal_apos_20 || 0);
+    if (mes < mesHoje || dia > 15) return Number(config.multa_mensal_apos_20 || 0);
     if (dia > 10) return Number(config.multa_mensal_apos_10 || 0);
     return 0;
   }
