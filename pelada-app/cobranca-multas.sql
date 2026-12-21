@@ -397,9 +397,11 @@ begin
 
   -- 'cobranca_teste' ignora o dia e serve só para conferir o texto antes de uma cobrança real.
   if p_tipo in ('cobranca', 'cobranca_teste') then
-    select string_agg('• ' || m.nome, nl order by m.nome), count(*)
+    -- Quem entrou com o WhatsApp vira marcação (@número); o bot transforma em menção no grupo.
+    select string_agg('• ' || coalesce('@' || split_part(u.email, '@', 1), m.nome), nl order by m.nome), count(*)
       into abertos, n_abertos
-    from public.mensalistas_em_aberto(to_char(hoje, 'YYYY-MM')) m;
+    from public.mensalistas_em_aberto(to_char(hoje, 'YYYY-MM')) m
+    left join auth.users u on u.id = m.id and u.email like '%@peladaquarta.netlify.app';
     if coalesce(n_abertos, 0) = 0 then return null; end if;
     mes_txt := meses[extract(month from hoje)::int];
     ultimo_dia := extract(month from hoje + 1) <> extract(month from hoje);
@@ -414,13 +416,23 @@ begin
     elsif extract(day from hoje) = 10 then
       txt := '💰 *Mensalidade de ' || mes_txt || '*' || nl
           || 'Hoje é o último dia para pagar sem multa: ' || public.fmt_valor(c.valor_mensal) || '.';
-    elsif extract(day from hoje) = 15 then
+    elsif extract(day from hoje) >= 11 then
+      -- Do dia 11 ao fim do mês a cobrança sai todo dia, com o valor do dia (multa do Manual).
       txt := '💰 *Mensalidade de ' || mes_txt || ' em atraso*' || nl
-          || 'A partir de amanhã o valor passa para '
-          || public.fmt_valor(c.valor_mensal + c.multa_mensal_apos_20) || '.';
-    elsif ultimo_dia then
-      txt := '💰 *Mensalidade de ' || mes_txt || ' em atraso*' || nl
-          || 'Hoje é o último dia do mês: quem não pagar perde a vaga fixa e vira diarista.';
+          || 'Hoje o valor é '
+          || public.fmt_valor(c.valor_mensal + case when extract(day from hoje) > 15
+                                                   then c.multa_mensal_apos_20 else c.multa_mensal_apos_10 end)
+          || ' (' || public.fmt_valor(c.valor_mensal) || ' + '
+          || public.fmt_valor(case when extract(day from hoje) > 15
+                                   then c.multa_mensal_apos_20 else c.multa_mensal_apos_10 end)
+          || ' de multa).';
+      if extract(day from hoje) = 15 then
+        txt := txt || nl || 'A partir de amanhã o valor passa para '
+            || public.fmt_valor(c.valor_mensal + c.multa_mensal_apos_20) || '.';
+      end if;
+      if ultimo_dia then
+        txt := txt || nl || 'Hoje é o último dia do mês: quem não pagar perde a vaga fixa e vira diarista.';
+      end if;
     else
       return null;
     end if;

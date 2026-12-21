@@ -161,7 +161,7 @@ export function mensagemPixDiaria(chave, data = new Date()) {
 
 export function podeEnviar(tipo, data = new Date()) {
   const { diaSemana, hora } = agoraEmBrasilia(data);
-  // A cobrança da mensalidade roda todo dia: é o banco que decide se hoje há aviso (dias 9, 10, 20 e último do mês).
+  // A cobrança da mensalidade roda todo dia: é o banco que decide se hoje há aviso (dias 9, 10 e todo dia do 11 ao fim do mês).
   if (tipo === 'cobranca' || tipo === 'cobranca_teste' || tipo === 'inscritos' || tipo === 'presenca_assist') return null;
   if (diaSemana !== 3) return 'hoje não é quarta-feira';
   if (tipo === 'lembrete' && hora >= 17) return 'já passou das 17h (o lembrete perdeu o sentido)';
@@ -193,6 +193,11 @@ function semNonoDigito(numero) {
 function jaCadastrado(numero, cadastrados) {
   if (cadastrados.exatos.has(numero)) return true;
   return cadastrados.semNove.has(semNonoDigito(numero));
+}
+
+// Números (só dígitos, com DDI) escritos como @numero no texto: cada um vira marcação no grupo.
+export function numerosMarcados(texto) {
+  return [...new Set([...String(texto).matchAll(/@(\d{12,13})\b/g)].map((m) => m[1]))];
 }
 
 async function buscarMensagem(cfg, tipo) {
@@ -361,7 +366,7 @@ async function principal() {
     const texto = fs.readFileSync(path.resolve(DIR, arg), 'utf8').trim();
     if (!texto) throw new Error(`O arquivo ${arg} está vazio.`);
     if (resto.includes('previa')) return console.log(texto);
-    await enviarTexto(cfg, texto);
+    await enviarTexto(cfg, texto, numerosMarcados(texto));
     log(`Mensagem avulsa (${path.basename(arg)}) enviada para "${cfg.grupoNome}".`);
   } else if (comando === 'faltam') {
     // Marca todo mundo do grupo que ainda não confirmou presença na próxima partida.
@@ -449,7 +454,8 @@ async function principal() {
     if (motivo) return log(`Aviso "${arg}" não enviado: ${motivo}.`);
     const texto = await buscarMensagem(cfg, arg);
     if (!texto) return log(`Aviso "${arg}" não enviado: o banco não devolveu mensagem.`);
-    await enviarTexto(cfg, texto);
+    // Cada @numero que o banco põe no texto (ex.: lista da cobrança) vira marcação de quem recebe a notificação.
+    await enviarTexto(cfg, texto, numerosMarcados(texto));
     log(`Aviso "${arg}" enviado para "${cfg.grupoNome}".`);
   } else {
     console.log('Comandos: conectar | grupos | grupo "nome" | previa <tipo> | teste | enviar <lembrete|convocacao> [--forcar]');
