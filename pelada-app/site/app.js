@@ -235,6 +235,9 @@
           stats: (d.estatisticas || []).filter((e) => e.partida_id === id),
         };
       },
+      async lerSumulaPdf() {
+        throw new Error('A leitura do PDF da súmula só funciona no app publicado.');
+      },
       async salvarSumula(partidaId, linhas) {
         const d = ler(); exigirAdmin(d);
         d.estatisticas = (d.estatisticas || []).filter((e) => e.partida_id !== partidaId)
@@ -376,7 +379,30 @@
           bloqueados: Logica.ultimaPeladaDoMes(partida.data) ? devedores(d, partida.data.slice(0, 7)).map((u) => u.id) : [],
           multas: (d.multas || []).filter((m) => m.status === 'pendente' && ((eu && eu.admin) || m.user_id === uid)),
           ausencias: (d.ausencias || []).filter((x) => x.partida_id === partida.id),
+          fila: [...(d.fila || [])].sort((a, b) => a.entrou_em.localeCompare(b.entrou_em)),
         };
+      },
+      // Fila para virar mensalista.
+      async entrarFila(user_id) {
+        const d = ler();
+        const u = d.usuarios.find((x) => x.id === user_id);
+        if (!u || u.tipo !== 'diarista') throw new Error('Só diaristas entram na fila para mensalista.');
+        if (user_id !== d.sessao) exigirAdmin(d);
+        d.fila = (d.fila || []).filter((x) => x.user_id !== user_id);
+        d.fila.push({ user_id, entrou_em: new Date().toISOString() });
+        gravar();
+      },
+      async sairFila(user_id) {
+        const d = ler();
+        if (user_id !== d.sessao) exigirAdmin(d);
+        d.fila = (d.fila || []).filter((x) => x.user_id !== user_id);
+        gravar();
+      },
+      async trocarFila(a, b) {
+        const d = ler(); exigirAdmin(d);
+        const x = d.fila.find((f) => f.user_id === a), y = d.fila.find((f) => f.user_id === b);
+        [x.entrou_em, y.entrou_em] = [y.entrou_em, x.entrou_em];
+        gravar();
       },
       // "Estou fora": sai da lista (se estava nela) e entra na lista de quem não vai.
       async fora(partida_id, user_id) {
@@ -432,6 +458,7 @@
       async atualizarPerfil(id, campos) {
         const d = ler(); exigirAdmin(d);
         Object.assign(d.usuarios.find((u) => u.id === id), campos);
+        if (campos.tipo === 'mensalista') d.fila = (d.fila || []).filter((x) => x.user_id !== id);
         const [campo, valor] = Object.entries(campos)[0];
         registrar(d, 'perfil', null, id,
           campo === 'tipo' ? `tipo alterado para ${valor}`
@@ -548,10 +575,12 @@
           sb.from('multas').select('*').eq('status', 'pendente').order('id', { ascending: false }),
           sb.from('ausencias').select('*').eq('partida_id', partida.id).order('criado_em'), // depende do ausencias.sql
         ]);
+        const fi = await sb.from('fila_mensalista').select('*').order('entrou_em'); // depende do fila-mensalista.sql
         return {
           bloqueados: bl.error ? [] : bl.data,
           multas: mu.error ? [] : mu.data,
           ausencias: au.error ? [] : au.data,
+          fila: fi.error ? [] : fi.data,
           eu: uid, partida, perfis, presencas, config, pagamentos, logins,
           movimentos: mov.error ? null : mov.data,
           acoesAdmin: adm.error ? [] : adm.data,
@@ -584,6 +613,14 @@
         ok(await sb.from('presencas').delete().eq('partida_id', partida_id).eq('user_id', user_id));
       },
       async atualizarPerfil(id, campos) { ok(await sb.from('perfis').update(campos).eq('id', id)); },
+      async entrarFila(user_id) { ok(await sb.from('fila_mensalista').insert({ user_id })); },
+      async sairFila(user_id) { ok(await sb.from('fila_mensalista').delete().eq('user_id', user_id)); },
+      async trocarFila(a, b) {
+        const linhas = ok(await sb.from('fila_mensalista').select('*').in('user_id', [a, b]));
+        const x = linhas.find((l) => l.user_id === a), y = linhas.find((l) => l.user_id === b);
+        ok(await sb.from('fila_mensalista').update({ entrou_em: y.entrou_em }).eq('user_id', a));
+        ok(await sb.from('fila_mensalista').update({ entrou_em: x.entrou_em }).eq('user_id', b));
+      },
       async marcarPago(p) { ok(await sb.from('pagamentos').insert(p)); },
       async desmarcarPago(id) { ok(await sb.from('pagamentos').delete().eq('id', id)); },
       async salvarConfig(campos) { ok(await sb.from('config').update(campos).eq('id', 1)); },
@@ -615,6 +652,17 @@
         return { partidas, partidaId: escolhida.id, presencas, stats };
       },
       async salvarSumula(partidaId, linhas) { ok(await sb.rpc('salvar_sumula', { p_partida: partidaId, p_linhas: linhas })); },
+      // Guarda o PDF da súmula escrita à mão e pede à função "ler-sumula" (Claude) os gols e assistências.
+      async lerSumulaPdf(partidaId, arquivo) {
+        ok(await sb.storage.from('sumulas').upload(`${partidaId}.pdf`, arquivo, { upsert: true, contentType: 'application/pdf' }));
+        const { data, error } = await sb.functions.invoke('ler-sumula', { body: { partida_id: partidaId } });
+        if (error) {
+          let msg = 'Não consegui ler a súmula. Tente de novo.';
+          try { const corpo = await error.context.json(); if (corpo && corpo.erro) msg = corpo.erro; } catch { /* sem corpo */ }
+          throw new Error(msg);
+        }
+        return data;
+      },
       // Mensalidade com acréscimo por atraso. Se o cobranca-multas.sql ainda não foi rodado, marca do jeito antigo.
       async marcarMensalidade(id, mes, valorBase) {
         const r = await sb.rpc('marcar_mensalidade', { p_user: id, p_mes: mes });
@@ -678,6 +726,7 @@
   let perfilLinhas = null;       // partidas do jogador mostrado
   let sumula = null;             // { partidas, partidaId, presencas, stats }
   let sumulaValores = {};        // user_id -> { gols, assistencias } enquanto o administrador digita
+  let sumulaPdf = null;          // leitura do PDF: { lendo } ou { partidas, preenchidos, pendentes:[...], conferir:Set, observacoes }
   let financeiro = null;         // { lancamentos, pagamentos }
   let financeiroMes = mesAtual();
   let perfilAnos = null;         // totais por ano do jogador mostrado (planilha + súmulas)
@@ -738,6 +787,7 @@
   const carregarSumula = (partidaId) => carregarTela(async () => {
     sumula = await api.sumula(partidaId);
     sumulaValores = {};
+    sumulaPdf = null;
     sumula.stats.forEach((s) => { sumulaValores[s.user_id] = { gols: s.gols, assistencias: s.assistencias }; });
     if (sumula.partidaId !== null && !sumula.stats.length) {
       // Primeira vez nesta partida: começa com quem jogou, tudo zerado.
@@ -1244,6 +1294,56 @@
       ${conta}`;
   }
 
+  // Importar o PDF da súmula escrita à mão: a IA lê e preenche os campos; nada é salvo sem o organizador.
+  function blocoSumulaPdf() {
+    const botao = `<label class="botao-arquivo">📄 Importar PDF da súmula<input type="file" accept="application/pdf" data-sumula-pdf hidden></label>`;
+    if (!sumulaPdf) return `<div class="sumula-pdf">${botao}<p class="nota">A IA lê a súmula escrita à mão e preenche gols e assistências. Você confere e salva.</p></div>`;
+    if (sumulaPdf.lendo) return '<div class="sumula-pdf"><p class="nota">⏳ Lendo a súmula com IA… pode levar até 2 minutos. Não feche esta tela.</p></div>';
+    const r = sumulaPdf;
+    const opcoes = dados.perfis.slice().sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'))
+      .map((p) => `<option value="${esc(p.id)}">${esc(p.nome)}</option>`).join('');
+    const pendentes = r.pendentes.map((j, i) => `<label>“${esc(j.nome_no_papel)}” — ${j.gols} gol(s), ${j.assistencias} assist.
+        <select data-mudar="sumula-pdf-ligar" data-i="${i}"><option value="">Quem é?</option>${opcoes}</select></label>`).join('');
+    return `<div class="sumula-pdf">
+      <p><span class="etiqueta ok">PDF lido</span> ${r.partidas} partida(s), ${r.preenchidos} jogador(es) preenchido(s). Confira antes de salvar.</p>
+      ${r.pendentes.length ? `<p class="nota"><strong>Nomes não reconhecidos:</strong> escolha o jogador para lançar os números.</p>${pendentes}` : ''}
+      ${r.observacoes ? `<p class="nota">📝 ${esc(r.observacoes)}</p>` : ''}
+      ${botao}
+    </div>`;
+  }
+
+  async function lerSumulaPdf(arquivo) {
+    if (!arquivo || !sumula || sumula.partidaId === null) return;
+    if (arquivo.type && arquivo.type !== 'application/pdf') return aviso('Escolha um arquivo PDF.', true);
+    if (arquivo.size > 20 * 1024 * 1024) return aviso('O PDF passa de 20 MB. Escaneie com qualidade menor.', true);
+    const partidaId = sumula.partidaId;
+    sumulaPdf = { lendo: true };
+    render();
+    try {
+      const lido = await api.lerSumulaPdf(partidaId, arquivo);
+      if (!sumula || sumula.partidaId !== partidaId) return; // trocou de partida no meio
+      // O PDF manda: quem já estava na súmula e não aparece com gol/assistência fica com zero.
+      Object.values(sumulaValores).forEach((v) => { v.gols = 0; v.assistencias = 0; });
+      const conferir = new Set();
+      const pendentes = [];
+      let preenchidos = 0;
+      for (const j of lido.jogadores || []) {
+        if (j.user_id && perfilDe(j.user_id)) {
+          const v = sumulaValores[j.user_id] || (sumulaValores[j.user_id] = { gols: 0, assistencias: 0 });
+          v.gols = Math.min(99, v.gols + (j.gols || 0));
+          v.assistencias = Math.min(99, v.assistencias + (j.assistencias || 0));
+          if (j.confianca !== 'alta') conferir.add(j.user_id);
+          preenchidos++;
+        } else pendentes.push(j);
+      }
+      sumulaPdf = { partidas: lido.partidas_lidas || 0, preenchidos, pendentes, conferir, observacoes: lido.observacoes || '' };
+    } catch (e) {
+      sumulaPdf = null;
+      aviso(e.message, true);
+    }
+    render();
+  }
+
   function telaSumula() {
     if (!sumula) return carregandoCartao;
     if (sumula.partidaId === null)
@@ -1267,8 +1367,9 @@
             `<option value="${esc(pt.id)}" ${pt.id === sumula.partidaId ? 'selected' : ''}>${esc(fmtDataCurta(pt.data))}</option>`).join('')}</select>
         </label>
         <p class="nota">${sumula.stats.length ? 'Esta partida já tem súmula salva; alterar e salvar substitui os números.' : 'Lista inicial: quem estava convocado. Tire quem faltou e acrescente quem jogou.'}</p>
+        ${blocoSumulaPdf()}
         ${jogadores.length ? jogadores.map((p) => `<div class="linha-sumula">
-          <div class="linha-sumula-topo"><span class="nome">${esc(p.nome)}</span>
+          <div class="linha-sumula-topo"><span class="nome">${esc(p.nome)}${sumulaPdf && sumulaPdf.conferir && sumulaPdf.conferir.has(p.id) ? ' <span class="etiqueta pendente">conferir</span>' : ''}</span>
           <button class="pequeno" data-acao="sumula-tirar" data-id="${esc(p.id)}" aria-label="Tirar ${esc(p.nome)} da súmula">Tirar</button></div>
           <div class="linha-sumula-campos">${campo(p.id, 'gols', 'Gols')}${campo(p.id, 'assistencias', 'Assist.')}</div>
         </div>`).join('') : '<p class="vazio">Nenhum jogador na súmula.</p>'}
@@ -1522,6 +1623,41 @@
     ['⚠️ Penalidades', ['Advertência.', 'Suspensão.', 'Exclusão.']],
   ];
 
+  // Fila de espera para virar mensalista: a ordem de entrada define quem pega a próxima vaga fixa.
+  function telaFila() {
+    const meu = eu();
+    const fila = (dados.fila || []).map((f) => ({ ...f, perfil: perfilDe(f.user_id) })).filter((f) => f.perfil);
+    const minhaPos = fila.findIndex((f) => f.user_id === meu.id) + 1;
+    const mensalistas = dados.perfis.filter((p) => p.tipo === 'mensalista');
+    let minha = '';
+    if (meu.tipo === 'mensalista') minha = '<p class="nota">Você já é mensalista.</p>';
+    else if (minhaPos) minha = `<p><strong>Você é o ${minhaPos}º da fila.</strong></p>
+      <button data-acao="fila-sair" data-id="${esc(meu.id)}">Sair da fila</button>`;
+    else minha = `<button class="primario largo" data-acao="fila-entrar" data-id="${esc(meu.id)}">Quero ser mensalista: entrar na fila</button>`;
+    const linha = (f, i) => `<li>
+        <span class="nome">${i + 1}º · ${esc(f.perfil.nome)}${f.user_id === meu.id ? ' <span class="etiqueta ok">você</span>' : ''}</span>
+        <small>desde ${esc(fmtDataCurta(f.entrou_em.slice(0, 10)))}</small>
+        ${meu.admin ? `<span class="fila-acoes">
+          ${i > 0 ? `<button class="pequeno" data-acao="fila-trocar" data-a="${esc(f.user_id)}" data-b="${esc(fila[i - 1].user_id)}" aria-label="Subir ${esc(f.perfil.nome)}">↑</button>` : ''}
+          ${i < fila.length - 1 ? `<button class="pequeno" data-acao="fila-trocar" data-a="${esc(f.user_id)}" data-b="${esc(fila[i + 1].user_id)}" aria-label="Descer ${esc(f.perfil.nome)}">↓</button>` : ''}
+          <button class="pequeno" data-acao="fila-promover" data-id="${esc(f.user_id)}">Virar mensalista</button>
+          <button class="pequeno" data-acao="fila-sair" data-id="${esc(f.user_id)}">Tirar</button>
+        </span>` : ''}
+      </li>`;
+    const fora = dados.perfis.filter((p) => p.tipo === 'diarista' && !fila.some((f) => f.user_id === p.id));
+    return `<section class="cartao">
+        <h2>Fila para mensalista<span>${fila.length}</span></h2>
+        <p class="nota">As vagas de mensalista são limitadas. Quando abrir uma vaga, ela vai para o 1º da fila. Hoje são ${mensalistas.length} mensalistas.</p>
+        ${minha}
+      </section>
+      <section class="cartao">
+        <h2>Ordem da fila</h2>
+        ${fila.length ? `<ol class="fila">${fila.map(linha).join('')}</ol>` : '<p class="nota">Ninguém na fila ainda.</p>'}
+        ${meu.admin && fora.length ? `<label>Colocar diarista na fila
+          <select data-mudar="fila-add"><option value="">Escolha…</option>${fora.map((p) => `<option value="${esc(p.id)}">${esc(p.nome)}</option>`).join('')}</select></label>` : ''}
+      </section>`;
+  }
+
   function telaManual() {
     const secao = ([titulo, itens]) => {
       let html = `<section class="cartao manual"><h2>${esc(titulo)}</h2>`;
@@ -1552,9 +1688,9 @@
     document.title = dados.config.nome_grupo;
     const botaoAba = (v, t) => `<button class="${aba === v ? 'ativa' : ''}" data-acao="aba" data-v="${v}">${t}</button>`;
     $app.innerHTML = `
-      <header class="topo"><img class="logo" src="logo.webp" alt=""><div><h1>${esc(dados.config.nome_grupo)}</h1><small>Olá, ${esc(meu.nome)}</small></div><button class="botao-manual ${aba === 'manual' ? 'ativa' : ''}" data-acao="aba" data-v="manual">📖 Manual</button></header>
+      <header class="topo"><img class="logo" src="logo.webp" alt=""><div><h1>${esc(dados.config.nome_grupo)}</h1><small>Olá, ${esc(meu.nome)}</small></div><div class="botoes-topo"><button class="botao-manual ${aba === 'fila' ? 'ativa' : ''}" data-acao="aba" data-v="fila">📋 Fila</button><button class="botao-manual ${aba === 'manual' ? 'ativa' : ''}" data-acao="aba" data-v="manual">📖 Manual</button></div></header>
       ${DEMO ? '<div class="faixa">Modo demonstração: os dados ficam só neste aparelho. <button class="link" data-acao="reiniciar-demo">Recomeçar do zero</button></div>' : ''}
-      ${aba === 'manual' ? telaManual() : aba === 'jogo' ? telaJogo() : aba === 'ranking' ? telaRanking() : aba === 'pagamento' ? telaPagamento() : aba === 'perfil' ? telaPerfil() : telaAdmin()}
+      ${aba === 'manual' ? telaManual() : aba === 'fila' ? telaFila() : aba === 'jogo' ? telaJogo() : aba === 'ranking' ? telaRanking() : aba === 'pagamento' ? telaPagamento() : aba === 'perfil' ? telaPerfil() : telaAdmin()}
       <nav class="abas">${botaoAba('jogo', 'Jogo')}${botaoAba('ranking', 'Ranking')}${botaoAba('pagamento', 'Pagamento')}${botaoAba('perfil', 'Perfil')}${meu.admin ? botaoAba('admin', 'Organizar') : ''}</nav>`;
   }
 
@@ -1569,6 +1705,19 @@
       if (aba === 'ranking') carregarRanking(rankingAno);
       if (aba === 'perfil') carregarPerfil();
       if (aba === 'admin') abrirAdminAba();
+    },
+    'fila-entrar': (b) => executar(() => api.entrarFila(b.dataset.id), 'Você entrou na fila para mensalista.'),
+    'fila-sair': (b) => {
+      const p = perfilDe(b.dataset.id);
+      const proprio = b.dataset.id === dados.eu;
+      if (!confirm(proprio ? 'Sair da fila? Se voltar depois, entra no fim.' : `Tirar ${p ? p.nome : 'este jogador'} da fila?`)) return;
+      executar(() => api.sairFila(b.dataset.id), proprio ? 'Você saiu da fila.' : 'Jogador tirado da fila.');
+    },
+    'fila-trocar': (b) => executar(() => api.trocarFila(b.dataset.a, b.dataset.b)),
+    'fila-promover': (b) => {
+      const p = perfilDe(b.dataset.id);
+      if (!confirm(`${p ? p.nome : 'Este jogador'} vira mensalista e sai da fila. Confirmar?`)) return;
+      executar(() => api.atualizarPerfil(b.dataset.id, { tipo: 'mensalista' }), `${p ? p.nome : 'Jogador'} agora é mensalista.`);
     },
     'admin-aba': (b) => { adminAba = b.dataset.v; render(); abrirAdminAba(); },
     'ranking-ordem': (b) => {
@@ -1729,6 +1878,19 @@
     if (el.dataset.foto) { trocarFoto(el.dataset.foto, el.files && el.files[0]); el.value = ''; return; }
     if (el.dataset.mudar === 'ranking-ano') { rankingAno = Number(el.value); render(); if (!rankings[rankingAno]) carregarRanking(rankingAno); return; }
     if (el.dataset.mudar === 'sumula-partida') { carregarSumula(sumula.partidas.find((p) => String(p.id) === el.value).id); return; }
+    if (el.dataset.sumulaPdf !== undefined) { lerSumulaPdf(el.files && el.files[0]); el.value = ''; return; }
+    if (el.dataset.mudar === 'sumula-pdf-ligar') {
+      const j = sumulaPdf && sumulaPdf.pendentes[Number(el.dataset.i)];
+      if (!j || !el.value) return;
+      const v = sumulaValores[el.value] || (sumulaValores[el.value] = { gols: 0, assistencias: 0 });
+      v.gols = Math.min(99, v.gols + j.gols);
+      v.assistencias = Math.min(99, v.assistencias + j.assistencias);
+      sumulaPdf.pendentes.splice(Number(el.dataset.i), 1);
+      sumulaPdf.preenchidos++;
+      render();
+      return;
+    }
+    if (el.dataset.mudar === 'fila-add') { if (el.value) executar(() => api.entrarFila(el.value), 'Jogador colocado na fila.'); return; }
     if (el.dataset.mudar === 'sumula-add') { if (el.value) { sumulaValores[el.value] = { gols: 0, assistencias: 0 }; render(); } return; }
     if (!el.dataset.perfil) return;
     const valor = el.type === 'checkbox' ? el.checked : el.value;

@@ -22,7 +22,7 @@ from (values
   ('Matheus Carvalho', 'Matheus Carvalho', 29, 44),
   ('Wellington Barros Vieira', 'Wellington', 27, 35),
   ('Flavio Fernandes', 'Flavio', 26, 20),
-  ('Gabriel Mourão', 'Mourão', 25, 17),
+  ('Gabriel Mourão', 'Gabriel Mourão', 25, 17),
   ('Alex Duarte', 'Lukaku (Alex Duarte)', 24, 13),
   ('Alessandro Jorge F Da Silva Jr', 'Alessandro Jorge', 22, 11),
   ('Hudson Coutinho', 'Hudson Coutinho', 20, 13),

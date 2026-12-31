@@ -15,7 +15,7 @@ from (values
   ('Gabriel Assis', 'Jatinho', 41, 26),
   ('Paulo Ferracini', 'Ferracini', 40, 23),
   ('Lucas Ribeiro', 'Lc Ribeiro', 38, 16),
-  ('Gabriel Mourão', 'Mourão', 37, 34),
+  ('Gabriel Mourão', 'Gabriel Mourão', 37, 34),
   ('Gabriel Portugal', 'Portugal', 37, 22),
   ('Marcelo Tinoco', 'Marcelocp2', 35, 23),
   ('Yuri Viegas', 'Yuri', 33, 14),

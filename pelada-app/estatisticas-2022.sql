@@ -16,7 +16,7 @@ from (values
   ('Rodrigo Santucci', 'Rodrigo Santucci', 36, 33),
   ('Polola', 'Polola', 36, 29),
   ('Alexandre Pereira Schubert', 'XANDÃO', 35, 13),
-  ('Gabriel Mourão', 'Mourão', 26, 30),
+  ('Gabriel Mourão', 'Gabriel Mourão', 26, 30),
   ('Enzo Viegas Poci', 'Enzo Viegas Poci', 25, 14),
   ('Marcelo Tinoco', 'Marcelocp2', 24, 31),
   ('Alex Duarte', 'Lukaku (Alex Duarte)', 24, 12),

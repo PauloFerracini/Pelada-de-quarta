@@ -21,7 +21,7 @@ from (values
   ('Preto', 'Preto', 31, 34),
   ('Ewerton Lopes', 'Lopes', 29, 20),
   ('Igor Moreira', 'Igor Moreira', 27, 27),
-  ('Gabriel Mourão', 'Mourão', 26, 32),
+  ('Gabriel Mourão', 'Gabriel Mourão', 26, 32),
   ('Marcelo Tinoco', 'Marcelocp2', 25, 31),
   ('Rodrigo Santucci', 'Rodrigo Santucci', 14, 13),
   ('Luiz Paulo', 'Luiz Paulo', 12, 9),
