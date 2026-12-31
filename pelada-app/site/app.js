@@ -256,7 +256,7 @@
         const d = ler();
         const datas = Object.fromEntries(partidasDemo().map((p) => [p.id, p.data]));
         const porJogador = new Map();
-        (d.estatisticas || []).filter((e) => (datas[e.partida_id] || '').startsWith(String(ano))).forEach((e) => {
+        (d.estatisticas || []).filter((e) => ano === 'todos' || (datas[e.partida_id] || '').startsWith(String(ano))).forEach((e) => {
           const r = porJogador.get(e.user_id) || { user_id: e.user_id, jogos: 0, gols: 0, assistencias: 0 };
           r.jogos++; r.gols += e.gols; r.assistencias += e.assistencias;
           porJogador.set(e.user_id, r);
@@ -461,7 +461,7 @@
       async votacaoAno(ano) {
         const d = ler();
         const m = new Map();
-        partidasDemo().filter((p) => p.data.startsWith(String(ano)) && Date.now() > new Date(fechaVotacao(p.fim)).getTime())
+        partidasDemo().filter((p) => (ano === 'todos' || p.data.startsWith(String(ano))) && Date.now() > new Date(fechaVotacao(p.fim)).getTime())
           .forEach((p) => resultadoDemo(d, p.id).forEach((r) => {
             const t = m.get(r.user_id) || { user_id: r.user_id, pontos: 0, craques: 0, perebas: 0, votos_pereba: 0, partidas: 0 };
             t.pontos += r.pontos; t.craques += r.craque ? 1 : 0; t.perebas += r.pereba ? 1 : 0;
@@ -718,11 +718,12 @@
           p_partida: partidaId, p_craque1: v.craque1, p_craque2: v.craque2, p_craque3: v.craque3, p_pereba: v.pereba || null,
         }));
       },
-      async votacaoAno(ano) { return ok(await sb.rpc('votacao_ano', { p_ano: ano })); },
+      async votacaoAno(ano) { return ok(await sb.rpc('votacao_ano', { p_ano: ano === 'todos' ? null : ano })); },
       async marcarPago(p) { ok(await sb.from('pagamentos').insert(p)); },
       async desmarcarPago(id) { ok(await sb.from('pagamentos').delete().eq('id', id)); },
       async salvarConfig(campos) { ok(await sb.from('config').update(campos).eq('id', 1)); },
-      async ranking(ano) { return ok(await sb.rpc('ranking_ano', { p_ano: ano })); },
+      // ano = 'todos': soma de todas as temporadas (ranking de todos os tempos).
+      async ranking(ano) { return ok(await (ano === 'todos' ? sb.rpc('ranking_todos') : sb.rpc('ranking_ano', { p_ano: ano }))); },
       async torneios() {
         const [torneios, campeoes] = (await Promise.all([
           sb.from('torneios').select('*').order('id'),
@@ -1073,14 +1074,15 @@
   function telaCraques() {
     if (!votacaoAnos[rankingAno]) return carregandoCartao;
     const lista = craquesOrdenados(rankingAno).filter((l) => l.pontos > 0 || l.perebas > 0);
-    return `<section class="cartao"><h2>Craques de ${rankingAno}<span>${lista.length} ${lista.length === 1 ? 'jogador' : 'jogadores'}</span></h2>
+    const todos = rankingAno === 'todos';
+    return `<section class="cartao"><h2>Craques ${todos ? 'de todos os tempos' : `de ${rankingAno}`}<span>${lista.length} ${lista.length === 1 ? 'jogador' : 'jogadores'}</span></h2>
       ${lista.length ? `<div class="rolagem"><table class="ranking">
         <thead><tr><th>#</th><th>Jogador</th><th>Pontos</th><th title="Vezes que foi o craque da partida">🏅</th><th title="Vezes que foi o pereba da partida">🐴</th></tr></thead>
         <tbody>${lista.map((l) => `<tr class="${l.user_id === dados.eu ? 'eu' : ''}">
           <td>${l.pontos > 0 ? `${l.posicao}º` : '–'}</td>
           <td><span class="jogador">${avatar(perfilDe(l.user_id))}<span><button class="link" data-acao="ver-perfil" data-id="${esc(l.user_id)}">${esc(l.nome)}</button> ${emblemaTime((perfilDe(l.user_id) || {}).time)}</span></span></td>
           <td>${l.pontos}</td><td>${l.craques || ''}</td><td>${l.perebas || ''}</td></tr>`).join('')}</tbody>
-      </table></div>` : '<p class="vazio">Ainda não há votação de craques encerrada neste ano.</p>'}
+      </table></div>` : `<p class="vazio">Ainda não há votação de craques encerrada${todos ? '' : ' neste ano'}.</p>`}
       <p class="nota">Depois de cada pelada, quem jogou vota em 3 craques: o 1º ganha 3 pontos, o 2º ganha 2 e o 3º ganha 1.
         🏅 vezes que foi o craque da partida · 🐴 vezes que foi o pereba.</p>
     </section>`;
@@ -1210,12 +1212,16 @@
   }
 
   function telaRanking() {
-    // A pelada existe desde 2019: o seletor vai do ano atual até lá.
+    // A pelada existe desde 2019: o seletor vai do ano atual até lá, mais "Todos" (soma de todas as temporadas).
     const anos = [];
     for (let a = anoAtual(); a >= 2019; a--) anos.push(a);
+    const todos = rankingAno === 'todos';
     const ordem = (v, t) => `<button class="${rankingOrdem === v ? 'ativa' : ''}" data-acao="ranking-ordem" data-v="${v}">${t}</button>`;
     const filtros = `<div class="filtros">
-      ${rankingOrdem === 'campeoes' ? '' : `<select data-mudar="ranking-ano" aria-label="Ano do ranking">${anos.map((a) => `<option value="${a}" ${a === rankingAno ? 'selected' : ''}>${a}</option>`).join('')}</select>`}
+      ${rankingOrdem === 'campeoes' ? '' : `<select data-mudar="ranking-ano" aria-label="Ano do ranking">
+        <option value="todos" ${todos ? 'selected' : ''}>Todos</option>
+        ${anos.map((a) => `<option value="${a}" ${a === rankingAno ? 'selected' : ''}>${a}</option>`).join('')}
+      </select>`}
       <div class="subabas">${ordem('gols', 'Artilharia')}${ordem('assistencias', 'Assistências')}${ordem('craques', 'Craques')}${ordem('campeoes', 'Campeões')}</div>
     </div>`;
     if (rankingOrdem === 'campeoes') return filtros + telaCampeoes();
@@ -1226,17 +1232,20 @@
     const lideres = (crit) => new Set(rankingOrdenado(rankingAno, crit)
       .filter((l) => l.posicao === 1 && l[crit] > 0).map((l) => l.user_id));
     const lidG = lideres('gols'), lidA = lideres('assistencias');
+    // Jogos só existem nas súmulas do app (a planilha não traz): sem nenhum jogo contado, e no "Todos", a coluna sai.
+    const comJogos = !todos && linhas.some((l) => l.jogos > 0);
+    const periodo = todos ? 'da história' : 'do ano';
     return `${filtros}
-      <section class="cartao"><h2>${rankingOrdem === 'gols' ? 'Artilharia' : 'Assistências'} de ${rankingAno}<span>${linhas.length} ${linhas.length === 1 ? 'jogador' : 'jogadores'}</span></h2>
+      <section class="cartao"><h2>${rankingOrdem === 'gols' ? 'Artilharia' : 'Assistências'} ${todos ? 'de todos os tempos' : `de ${rankingAno}`}<span>${linhas.length} ${linhas.length === 1 ? 'jogador' : 'jogadores'}</span></h2>
         ${linhas.length ? `<div class="rolagem"><table class="ranking">
-          <thead><tr><th>#</th><th>Jogador</th><th>Jogos</th><th>Gols</th><th>Assist.</th></tr></thead>
+          <thead><tr><th>#</th><th>Jogador</th>${comJogos ? '<th>Jogos</th>' : ''}<th>Gols</th><th>Assist.</th></tr></thead>
           <tbody>${linhas.map((l) => `<tr class="${l.user_id === dados.eu ? 'eu' : ''}">
             <td>${l.posicao}º</td>
-            <td><span class="jogador">${avatar(perfilDe(l.user_id))}<span><button class="link" data-acao="ver-perfil" data-id="${esc(l.user_id)}">${esc(l.nome)}</button> ${emblemaTime((perfilDe(l.user_id) || {}).time)}${lidG.has(l.user_id) ? ' <span title="Artilheiro do ano">⚽</span>' : ''}${lidA.has(l.user_id) ? ' <span title="Líder de assistências do ano">👟</span>' : ''}</span></span></td>
-            <td>${l.jogos}</td><td>${l.gols}</td><td>${l.assistencias}</td></tr>`).join('')}</tbody>
+            <td><span class="jogador">${avatar(perfilDe(l.user_id))}<span><button class="link" data-acao="ver-perfil" data-id="${esc(l.user_id)}">${esc(l.nome)}</button> ${emblemaTime((perfilDe(l.user_id) || {}).time)}${lidG.has(l.user_id) ? ` <span title="Artilheiro ${periodo}">⚽</span>` : ''}${lidA.has(l.user_id) ? ` <span title="Líder de assistências ${periodo}">👟</span>` : ''}</span></span></td>
+            ${comJogos ? `<td>${l.jogos}</td>` : ''}<td>${l.gols}</td><td>${l.assistencias}</td></tr>`).join('')}</tbody>
         </table></div>
-        <p class="nota">⚽ artilheiro do ano · 👟 líder de assistências. Toque em um nome para ver o perfil do jogador.</p>`
-        : '<p class="vazio">Ainda não há estatísticas lançadas neste ano.</p>'}
+        <p class="nota">${todos ? `Soma de todas as temporadas, de 2019 a ${anoAtual()}. ` : ''}⚽ artilheiro ${periodo} · 👟 líder de assistências ${periodo}. Toque em um nome para ver o perfil do jogador.</p>`
+        : `<p class="vazio">Ainda não há estatísticas lançadas${todos ? '' : ' neste ano'}.</p>`}
       </section>`;
   }
 
@@ -1933,6 +1942,8 @@
       render();
       if (rankingOrdem === 'campeoes' && !torneiosDados) carregarTorneios();
       if (rankingOrdem === 'craques' && !votacaoAnos[rankingAno]) carregarVotacaoAno(rankingAno);
+      // Vindo de Craques com outro ano (ou "Todos") escolhido, o ranking desse período ainda não foi carregado.
+      if ((rankingOrdem === 'gols' || rankingOrdem === 'assistencias') && !rankings[rankingAno]) carregarRanking(rankingAno);
     },
     'votar': () => {
       const v = dados.votacao, r = votoRascunho;
@@ -2094,7 +2105,7 @@
     const el = e.target;
     if (el.dataset.foto) { trocarFoto(el.dataset.foto, el.files && el.files[0]); el.value = ''; return; }
     if (el.dataset.mudar === 'ranking-ano') {
-      rankingAno = Number(el.value);
+      rankingAno = el.value === 'todos' ? 'todos' : Number(el.value);
       render();
       if (rankingOrdem === 'craques') { if (!votacaoAnos[rankingAno]) carregarVotacaoAno(rankingAno); }
       else if (!rankings[rankingAno]) carregarRanking(rankingAno);

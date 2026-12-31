@@ -79,6 +79,24 @@ language sql stable set search_path = public as $$
   group by t.user_id
 $$;
 
+-- ---------- Ranking de todos os tempos (opção "Todos"): soma o ranking de cada ano com dados ----------
+
+create or replace function public.ranking_todos()
+returns table (user_id uuid, jogos int, gols int, assistencias int)
+language sql stable set search_path = public as $$
+  select r.user_id, sum(r.jogos)::int, sum(r.gols)::int, sum(r.assistencias)::int
+  from (
+    select a.ano from public.estatisticas_anuais a
+    union
+    select extract(year from p.data)::int from public.partidas p
+    where exists (select 1 from public.estatisticas e where e.partida_id = p.id)
+  ) anos
+  cross join lateral public.ranking_ano(anos.ano) r
+  group by r.user_id
+$$;
+revoke execute on function public.ranking_todos() from public, anon;
+grant execute on function public.ranking_todos() to authenticated;
+
 -- ---------- Importação: 2026 (planilha enviada) ----------
 
 insert into public.estatisticas_anuais (ano, nome_planilha, nome_esperado, user_id, gols, assistencias)

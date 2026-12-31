@@ -134,6 +134,7 @@ begin
 end $$;
 
 -- Pontos de craque somados no ano (ranking e perfil), só de votações já encerradas.
+-- Com p_ano nulo, soma todos os anos (opção "Todos" do ranking).
 create or replace function public.votacao_ano(p_ano int)
 returns table (user_id uuid, pontos int, craques int, perebas int, votos_pereba int, partidas int)
 language sql stable security definer set search_path = public as $$
@@ -141,7 +142,7 @@ language sql stable security definer set search_path = public as $$
     (count(*) filter (where r.pereba))::int, sum(r.votos_pereba)::int, (count(*) filter (where r.pontos > 0))::int
   from public.partidas p
   cross join lateral public.resultado_votacao(p.id) r
-  where extract(year from p.data) = p_ano
+  where p_ano is null or extract(year from p.data) = p_ano
   group by r.user_id
 $$;
 
