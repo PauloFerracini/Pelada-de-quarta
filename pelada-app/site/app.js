@@ -84,8 +84,15 @@
       add('Paredão', 'mensalista', true, true);
       add('Muralha', 'mensalista', true, true);
       ['Zeca', 'Pingo', 'Mário', 'Tuca', 'Edu'].forEach((nome, i) => add(nome, 'diarista', false, i < 4));
+      // Votos fictícios na "partida anterior", para a demonstração mostrar a votação de craques.
+      const favoritos = [0, 1, 3, 5, 8, 10];
+      const votos = usuarios.slice(2, 14).map((u, i) => {
+        const fav = favoritos.map((k) => usuarios[k].id).filter((id) => id !== u.id);
+        return { partida_id: 'anterior', eleitor: u.id, craque1: fav[i % 2], craque2: fav[2 + (i % 2)], craque3: fav[4],
+          pereba: usuarios[20 + (i % 3)].id, votado_em: new Date().toISOString() };
+      });
       return {
-        usuarios, presencas, pagamentos: [], sessao: null, seq: 1,
+        usuarios, presencas, pagamentos: [], sessao: null, seq: 1, votos,
         config: {
           nome_grupo: 'Pelada de Quarta', vagas: 24, valor_mensal: 70, valor_diaria: 25, chave_pix: '',
           multa_mensal_apos_10: 5, multa_mensal_apos_20: 10, multa_falta: 10, multa_saida: 10, rebaixar_automatico: false,
@@ -136,6 +143,54 @@
         entrada_em: entrada_em || null, detalhe: detalhe || '',
       });
     };
+    // Votação de craques, com as mesmas regras do app publicado. Fecha no dia seguinte ao jogo, às 23h59 de Brasília.
+    const fechaVotacao = (fimIso) => {
+      const [a, m, dia] = hojeSP(new Date(fimIso)).split('-').map(Number);
+      return new Date(Date.UTC(a, m - 1, dia + 1, 26, 59, 59)).toISOString(); // 23h59 em Brasília = 02h59 UTC do dia seguinte
+    };
+    // Quem jogou: os da súmula. Sem súmula não houve pelada (ou ainda não foi lançada) e não há votação.
+    const jogaramDemo = (d, partidaId) =>
+      (d.estatisticas || []).filter((e) => e.partida_id === partidaId).map((e) => e.user_id);
+    function resultadoDemo(d, partidaId) {
+      const jog = new Set(jogaramDemo(d, partidaId));
+      const t = new Map();
+      const linha = (id) => {
+        if (!t.has(id)) t.set(id, { user_id: id, pontos: 0, primeiros: 0, segundos: 0, terceiros: 0, votos_pereba: 0, craque: false, pereba: false });
+        return t.get(id);
+      };
+      (d.votos || []).filter((v) => v.partida_id === partidaId && jog.has(v.eleitor)).forEach((v) => {
+        [['craque1', 3, 'primeiros'], ['craque2', 2, 'segundos'], ['craque3', 1, 'terceiros']].forEach(([campo, pts, lugar]) => {
+          if (!jog.has(v[campo])) return;
+          const l = linha(v[campo]);
+          l.pontos += pts; l[lugar]++;
+        });
+        if (v.pereba && jog.has(v.pereba)) linha(v.pereba).votos_pereba++;
+      });
+      const lista = [...t.values()].sort((a, b) => b.pontos - a.pontos || b.primeiros - a.primeiros || b.segundos - a.segundos);
+      const topo = lista[0];
+      const maxPereba = Math.max(0, ...lista.map((l) => l.votos_pereba));
+      lista.forEach((l) => {
+        l.craque = !!topo && topo.pontos > 0 && l.pontos === topo.pontos && l.primeiros === topo.primeiros && l.segundos === topo.segundos;
+        l.pereba = maxPereba > 0 && l.votos_pereba === maxPereba;
+      });
+      return lista;
+    }
+    // Votação da última partida encerrada, no mesmo formato da função votacao_atual do banco.
+    function votacaoDemo(d, uid) {
+      const p = partidasDemo().filter((x) => new Date(x.fim).getTime() <= Date.now())
+        .sort((a, b) => new Date(b.fim) - new Date(a.fim))[0];
+      if (!p) return null;
+      const fecha = fechaVotacao(p.fim);
+      const aberta = Date.now() <= new Date(fecha).getTime();
+      const jogadores = jogaramDemo(d, p.id);
+      const votos = (d.votos || []).filter((v) => v.partida_id === p.id);
+      const meu = votos.find((v) => v.eleitor === uid);
+      return {
+        partida_id: p.id, data: p.data, fim: p.fim, fecha, aberta, jogadores, posso_votar: jogadores.includes(uid),
+        meu_voto: meu ? { craque1: meu.craque1, craque2: meu.craque2, craque3: meu.craque3, pereba: meu.pereba } : null,
+        eleitores: votos.length, resultado: aberta ? null : resultadoDemo(d, p.id),
+      };
+    }
 
     return {
       aoRecuperarSenha() {},
@@ -380,7 +435,40 @@
           multas: (d.multas || []).filter((m) => m.status === 'pendente' && ((eu && eu.admin) || m.user_id === uid)),
           ausencias: (d.ausencias || []).filter((x) => x.partida_id === partida.id),
           fila: [...(d.fila || [])].sort((a, b) => a.entrou_em.localeCompare(b.entrou_em)),
+          votacao: votacaoDemo(d, uid),
         };
+      },
+      // Votação de craques da última partida: 3 craques em ordem e o pereba (opcional).
+      async votar(partidaId, v) {
+        const d = ler();
+        const vt = votacaoDemo(d, d.sessao);
+        if (!vt || vt.partida_id !== partidaId) throw new Error('Partida não encontrada.');
+        if (!vt.aberta) throw new Error('A votação desta partida já fechou.');
+        if (!vt.posso_votar) throw new Error('Só quem jogou a partida pode votar.');
+        const { craque1, craque2, craque3 } = v;
+        const pereba = v.pereba || null;
+        if (!craque1 || !craque2 || !craque3) throw new Error('Escolha os 3 craques.');
+        if (new Set([craque1, craque2, craque3]).size < 3) throw new Error('Escolha 3 craques diferentes.');
+        if ([craque1, craque2, craque3, pereba].includes(d.sessao)) throw new Error('Não vale votar em você mesmo.');
+        if (pereba && [craque1, craque2, craque3].includes(pereba)) throw new Error('O pereba não pode ser um dos seus craques.');
+        if (![craque1, craque2, craque3, pereba].filter(Boolean).every((id) => vt.jogadores.includes(id)))
+          throw new Error('Só dá para votar em quem jogou a partida.');
+        d.votos = (d.votos || []).filter((x) => !(x.partida_id === partidaId && x.eleitor === d.sessao));
+        d.votos.push({ partida_id: partidaId, eleitor: d.sessao, craque1, craque2, craque3, pereba, votado_em: new Date().toISOString() });
+        gravar();
+      },
+      // Pontos de craque somados no ano, só de votações já encerradas.
+      async votacaoAno(ano) {
+        const d = ler();
+        const m = new Map();
+        partidasDemo().filter((p) => p.data.startsWith(String(ano)) && Date.now() > new Date(fechaVotacao(p.fim)).getTime())
+          .forEach((p) => resultadoDemo(d, p.id).forEach((r) => {
+            const t = m.get(r.user_id) || { user_id: r.user_id, pontos: 0, craques: 0, perebas: 0, votos_pereba: 0, partidas: 0 };
+            t.pontos += r.pontos; t.craques += r.craque ? 1 : 0; t.perebas += r.pereba ? 1 : 0;
+            t.votos_pereba += r.votos_pereba; t.partidas += r.pontos > 0 ? 1 : 0;
+            m.set(r.user_id, t);
+          }));
+        return [...m.values()];
       },
       // Fila para virar mensalista.
       async entrarFila(user_id) {
@@ -575,12 +663,16 @@
           sb.from('multas').select('*').eq('status', 'pendente').order('id', { ascending: false }),
           sb.from('ausencias').select('*').eq('partida_id', partida.id).order('criado_em'), // depende do ausencias.sql
         ]);
-        const fi = await sb.from('fila_mensalista').select('*').order('entrou_em'); // depende do fila-mensalista.sql
+        const [fi, vo] = await Promise.all([
+          sb.from('fila_mensalista').select('*').order('entrou_em'), // depende do fila-mensalista.sql
+          sb.rpc('votacao_atual'), // depende do votacao-craques.sql
+        ]);
         return {
           bloqueados: bl.error ? [] : bl.data,
           multas: mu.error ? [] : mu.data,
           ausencias: au.error ? [] : au.data,
           fila: fi.error ? [] : fi.data,
+          votacao: vo.error ? null : vo.data,
           eu: uid, partida, perfis, presencas, config, pagamentos, logins,
           movimentos: mov.error ? null : mov.data,
           acoesAdmin: adm.error ? [] : adm.data,
@@ -621,6 +713,12 @@
         ok(await sb.from('fila_mensalista').update({ entrou_em: y.entrou_em }).eq('user_id', a));
         ok(await sb.from('fila_mensalista').update({ entrou_em: x.entrou_em }).eq('user_id', b));
       },
+      async votar(partidaId, v) {
+        ok(await sb.rpc('votar_partida', {
+          p_partida: partidaId, p_craque1: v.craque1, p_craque2: v.craque2, p_craque3: v.craque3, p_pereba: v.pereba || null,
+        }));
+      },
+      async votacaoAno(ano) { return ok(await sb.rpc('votacao_ano', { p_ano: ano })); },
       async marcarPago(p) { ok(await sb.from('pagamentos').insert(p)); },
       async desmarcarPago(id) { ok(await sb.from('pagamentos').delete().eq('id', id)); },
       async salvarConfig(campos) { ok(await sb.from('config').update(campos).eq('id', 1)); },
@@ -727,6 +825,9 @@
   let sumula = null;             // { partidas, partidaId, presencas, stats }
   let sumulaValores = {};        // user_id -> { gols, assistencias } enquanto o administrador digita
   let sumulaPdf = null;          // leitura do PDF: { lendo } ou { partidas, preenchidos, pendentes:[...], conferir:Set, observacoes }
+  let votoRascunho = null;       // voto de craques sendo escolhido: { partida_id, craque1, craque2, craque3, pereba }
+  let votacaoVerTudo = false;    // resultado da votação: mostrar todos os pontuados
+  const votacaoAnos = {};        // ano -> pontos da votação de craques (ranking e perfil)
   let financeiro = null;         // { lancamentos, pagamentos }
   let financeiroMes = mesAtual();
   let perfilAnos = null;         // totais por ano do jogador mostrado (planilha + súmulas)
@@ -757,15 +858,18 @@
   }
   const carregarRanking = (ano) => carregarTela(async () => { rankings[ano] = await api.ranking(ano); });
   const carregarTorneios = () => carregarTela(async () => { torneiosDados = await api.torneios(); });
+  const carregarVotacaoAno = (ano) => carregarTela(async () => { votacaoAnos[ano] = await api.votacaoAno(ano); });
   const carregarPerfil = () => carregarTela(async () => {
     perfilLinhas = null;
     const id = perfilId || dados.eu;
-    const [linhas, rank, comSumula, anos] = await Promise.all([
+    const [linhas, rank, comSumula, anos, votos] = await Promise.all([
       api.perfilStats(id), api.ranking(anoAtual()),
       api.partidasComSumula().catch(() => []), // depende do cobranca-multas.sql
       api.estatisticasPorAno(id).catch(() => null), // depende do estatisticas-anuais.sql; sem ele, usa as súmulas
+      api.votacaoAno(anoAtual()).catch(() => null), // depende do votacao-craques.sql
     ]);
     rankings[anoAtual()] = rank;
+    if (votos) votacaoAnos[anoAtual()] = votos;
     partidasSumula = comSumula;
     perfilLinhas = linhas;
     perfilAnos = anos || anosDasSumulas(linhas);
@@ -890,6 +994,98 @@
     </section>`;
   }
 
+  // ---------- Votação de craques ----------
+  // Depois de cada pelada, quem jogou escolhe 3 craques em ordem (3, 2 e 1 pontos) e o pereba (opcional).
+  // O voto é secreto e o resultado só aparece quando a votação fecha (dia seguinte, 23h59).
+  const medalha = (pos) => ['🥇', '🥈', '🥉'][pos - 1] || `${pos}º`;
+  const nomeJogador = (id) => (perfilDe(id) || {}).nome || '—';
+
+  function blocoVotacao() {
+    const v = dados.votacao;
+    if (!v || !v.jogadores || !v.jogadores.length) return '';
+    const dia = fmtDataCurta(v.data).slice(0, 5);
+    if (!v.aberta) return blocoResultadoVotacao(v, dia);
+    const cabecalho = `<h2>🗳️ Votação da pelada de ${dia}<span>${v.eleitores} ${v.eleitores === 1 ? 'voto' : 'votos'}</span></h2>
+      <p class="nota">Escolha 3 craques em ordem: o 1º ganha 3 pontos, o 2º ganha 2 e o 3º ganha 1. Depois, o pereba da partida.
+        O voto é secreto e dá para mudar até ${esc(fmtQuando(v.fecha))}.</p>`;
+    if (!v.posso_votar)
+      return `<section class="cartao votacao">${cabecalho}<p class="vazio">Só quem jogou a partida vota. O resultado sai quando a votação fechar.</p></section>`;
+    if (!votoRascunho || votoRascunho.partida_id !== v.partida_id) votoRascunho = { partida_id: v.partida_id, ...(v.meu_voto || {}) };
+    const r = votoRascunho;
+    const candidatos = v.jogadores.filter((id) => id !== dados.eu && perfilDe(id))
+      .sort((a, b) => nomeJogador(a).localeCompare(nomeJogador(b), 'pt-BR'));
+    const campos = [['craque1', '🥇 1º craque (3 pontos)'], ['craque2', '🥈 2º craque (2 pontos)'],
+      ['craque3', '🥉 3º craque (1 ponto)'], ['pereba', '🐴 Pereba da partida (opcional)']];
+    const escolha = ([campo, rotulo]) => {
+      const usados = new Set(campos.map(([c]) => c).filter((c) => c !== campo).map((c) => r[c]).filter(Boolean));
+      return `<label>${rotulo}<select data-mudar="voto" data-campo="${campo}">
+        <option value="">${campo === 'pereba' ? 'Ninguém' : 'Escolha…'}</option>
+        ${candidatos.map((id) => `<option value="${esc(id)}" ${r[campo] === id ? 'selected' : ''} ${usados.has(id) ? 'disabled' : ''}>${esc(nomeJogador(id))}</option>`).join('')}
+      </select></label>`;
+    };
+    return `<section class="cartao votacao">${cabecalho}
+      ${v.meu_voto ? '<p class="nota"><span class="etiqueta ok">Voto enviado</span> Você pode mudar até a votação fechar.</p>' : ''}
+      <div class="campos-voto">${campos.map(escolha).join('')}</div>
+      <button class="primario largo" data-acao="votar">${v.meu_voto ? 'Mudar meu voto' : 'Enviar voto'}</button>
+    </section>`;
+  }
+
+  function blocoResultadoVotacao(v, dia) {
+    const res = (v.resultado || []).filter((x) => perfilDe(x.user_id));
+    if (!v.eleitores || !res.length)
+      return `<section class="cartao votacao"><h2>🏅 Votação da pelada de ${dia}</h2><p class="vazio">Ninguém votou nesta partida.</p></section>`;
+    const pontuados = res.filter((x) => x.pontos > 0)
+      .sort((a, b) => b.pontos - a.pontos || b.primeiros - a.primeiros || b.segundos - a.segundos);
+    // Mesma posição para quem empatou em tudo (pontos, votos de 1º e de 2º).
+    pontuados.forEach((x, i) => {
+      const ant = pontuados[i - 1];
+      x.pos = ant && ant.pontos === x.pontos && ant.primeiros === x.primeiros && ant.segundos === x.segundos ? ant.pos : i + 1;
+    });
+    const craques = res.filter((x) => x.craque), perebas = res.filter((x) => x.pereba);
+    const mostrar = votacaoVerTudo ? pontuados : pontuados.slice(0, 5);
+    const linha = (x) => `<li class="${x.user_id === dados.eu ? 'eu' : ''}">
+        ${avatar(perfilDe(x.user_id))}
+        <span class="nome"><span class="medalha">${medalha(x.pos)}</span> <button class="link" data-acao="ver-perfil" data-id="${esc(x.user_id)}">${esc(nomeJogador(x.user_id))}</button>
+          <small class="quando">${[[x.primeiros, '1º'], [x.segundos, '2º'], [x.terceiros, '3º']].filter(([n]) => n).map(([n, l]) => `${n}× ${l}`).join(' · ')}</small></span>
+        <span class="etiqueta">${x.pontos} ${x.pontos === 1 ? 'ponto' : 'pontos'}</span>
+      </li>`;
+    return `<section class="cartao votacao"><h2>🏅 Craque da pelada de ${dia}<span>${v.eleitores} ${v.eleitores === 1 ? 'voto' : 'votos'}</span></h2>
+      ${craques.length ? `<p class="craque-destaque">${craques.map((c) => `🏅 <strong>${esc(nomeJogador(c.user_id))}</strong> · ${c.pontos} pontos`).join('<br>')}</p>` : ''}
+      ${pontuados.length ? `<ul class="lista">${mostrar.map(linha).join('')}</ul>` : ''}
+      ${pontuados.length > 5 ? `<button class="link" data-acao="votacao-ver-tudo">${votacaoVerTudo ? 'Ver só os 5 primeiros' : `Ver todos os ${pontuados.length} pontuados`}</button>` : ''}
+      ${perebas.length ? `<p class="pereba-destaque">🐴 Pereba: <strong>${perebas.map((p) => esc(nomeJogador(p.user_id))).join(' e ')}</strong>
+        (${perebas[0].votos_pereba} ${perebas[0].votos_pereba === 1 ? 'voto' : 'votos'})</p>` : ''}
+    </section>`;
+  }
+
+  // Pontos de craque do ano, com posição (empate em pontos e em vezes como craque divide a posição).
+  function craquesOrdenados(ano) {
+    const lista = (votacaoAnos[ano] || []).filter((l) => perfilDe(l.user_id))
+      .map((l) => ({ ...l, nome: nomeJogador(l.user_id) }))
+      .sort((a, b) => b.pontos - a.pontos || b.craques - a.craques || a.nome.localeCompare(b.nome, 'pt-BR'));
+    lista.forEach((l, i) => {
+      const ant = lista[i - 1];
+      l.posicao = ant && ant.pontos === l.pontos && ant.craques === l.craques ? ant.posicao : i + 1;
+    });
+    return lista;
+  }
+
+  function telaCraques() {
+    if (!votacaoAnos[rankingAno]) return carregandoCartao;
+    const lista = craquesOrdenados(rankingAno).filter((l) => l.pontos > 0 || l.perebas > 0);
+    return `<section class="cartao"><h2>Craques de ${rankingAno}<span>${lista.length} ${lista.length === 1 ? 'jogador' : 'jogadores'}</span></h2>
+      ${lista.length ? `<div class="rolagem"><table class="ranking">
+        <thead><tr><th>#</th><th>Jogador</th><th>Pontos</th><th title="Vezes que foi o craque da partida">🏅</th><th title="Vezes que foi o pereba da partida">🐴</th></tr></thead>
+        <tbody>${lista.map((l) => `<tr class="${l.user_id === dados.eu ? 'eu' : ''}">
+          <td>${l.pontos > 0 ? `${l.posicao}º` : '–'}</td>
+          <td><span class="jogador">${avatar(perfilDe(l.user_id))}<span><button class="link" data-acao="ver-perfil" data-id="${esc(l.user_id)}">${esc(l.nome)}</button> ${emblemaTime((perfilDe(l.user_id) || {}).time)}</span></span></td>
+          <td>${l.pontos}</td><td>${l.craques || ''}</td><td>${l.perebas || ''}</td></tr>`).join('')}</tbody>
+      </table></div>` : '<p class="vazio">Ainda não há votação de craques encerrada neste ano.</p>'}
+      <p class="nota">Depois de cada pelada, quem jogou vota em 3 craques: o 1º ganha 3 pontos, o 2º ganha 2 e o 3º ganha 1.
+        🏅 vezes que foi o craque da partida · 🐴 vezes que foi o pereba.</p>
+    </section>`;
+  }
+
   function telaJogo() {
     const { partida, config } = dados;
     const a = alocacao();
@@ -913,8 +1109,12 @@
     const regra = a.passouCorte
       ? `Prioridade dos mensalistas encerrada. ${livres ? `Ainda ${livres === 1 ? 'há 1 vaga' : `há ${livres} vagas`}: quem confirmar agora entra direto.` : 'Jogo completo: novas confirmações vão para a lista de espera.'}`
       : `Mensalistas têm prioridade até as ${corte}. ${livres ? `Se a lista fechasse agora, ${livres === 1 ? 'entraria 1 diarista' : `entrariam ${livres} diaristas`} da espera.` : 'Com 24 mensalistas confirmados, não há convocação de diaristas.'}`;
+    // Votação aberta vem primeiro (tem prazo); o resultado fica logo abaixo do aviso da lista.
+    const votacao = blocoVotacao();
+    const votacaoAberta = !!(dados.votacao && dados.votacao.aberta);
 
     return `
+      ${votacaoAberta ? votacao : ''}
       <section class="cartao destaque">
         <p class="data">${esc(fmtData(partida.inicio))}</p>
         <p class="hora">${fmtHora(partida.inicio)} às ${fmtHora(partida.fim)}</p>
@@ -929,6 +1129,7 @@
       <p class="faixa">${regra}</p>
       ${!a.passouCorte && dados.bloqueados.includes(dados.eu)
         ? `<p class="faixa">Esta é a última pelada do mês e sua mensalidade está em aberto. Pague até as ${corte} para poder jogar.</p>` : ''}
+      ${votacaoAberta ? '' : votacao}
       ${secaoLista(a.passouCorte ? 'Jogadores' : 'Mensalistas confirmados', `${a.jogadores.length}/${config.vagas}`, a.jogadores, 'Ninguém confirmou ainda.', meu.admin)}
       ${secaoLista('Goleiros', a.goleiros.length, a.goleiros, 'Nenhum goleiro confirmou ainda.', meu.admin)}
       ${secaoLista('Lista de espera', a.espera.length, a.espera, 'Ninguém na espera.', meu.admin)}
@@ -1015,9 +1216,10 @@
     const ordem = (v, t) => `<button class="${rankingOrdem === v ? 'ativa' : ''}" data-acao="ranking-ordem" data-v="${v}">${t}</button>`;
     const filtros = `<div class="filtros">
       ${rankingOrdem === 'campeoes' ? '' : `<select data-mudar="ranking-ano" aria-label="Ano do ranking">${anos.map((a) => `<option value="${a}" ${a === rankingAno ? 'selected' : ''}>${a}</option>`).join('')}</select>`}
-      <div class="subabas">${ordem('gols', 'Artilharia')}${ordem('assistencias', 'Assistências')}${ordem('campeoes', 'Campeões')}</div>
+      <div class="subabas">${ordem('gols', 'Artilharia')}${ordem('assistencias', 'Assistências')}${ordem('craques', 'Craques')}${ordem('campeoes', 'Campeões')}</div>
     </div>`;
     if (rankingOrdem === 'campeoes') return filtros + telaCampeoes();
+    if (rankingOrdem === 'craques') return filtros + telaCraques();
     if (!rankings[rankingAno]) return filtros + carregandoCartao;
     const linhas = rankingOrdenado(rankingAno, rankingOrdem);
     // Líderes do ano em cada lista, marcados com ⚽ (gols) e 👟 (assistências) em qualquer ordenação.
@@ -1240,6 +1442,10 @@
     else if (posG && posG <= 3) selos.push(['⚽', `${posG}º artilheiro`, `${posG}º em gols em ${ano}`]);
     if (posA === 1) selos.push(['👟', `Garçom ${ano}`, `Líder de assistências em ${ano}`]);
     else if (posA && posA <= 3) selos.push(['👟', `${posA}º em assistências`, `${posA}º em assistências em ${ano}`]);
+    // Votação de craques da temporada: vezes eleito craque e pereba da partida.
+    const vot = craquesOrdenados(ano).find((l) => l.user_id === id);
+    if (vot && vot.craques) selos.push(['🏅', `${vot.craques}× craque da partida`, `Eleito o craque da partida ${vot.craques === 1 ? '1 vez' : `${vot.craques} vezes`} em ${ano}`]);
+    if (vot && vot.perebas) selos.push(['🐴', `${vot.perebas}× pereba`, `Eleito o pereba da partida ${vot.perebas === 1 ? '1 vez' : `${vot.perebas} vezes`} em ${ano}`]);
     // Títulos de anos anteriores: só o 1º lugar, para não encher o perfil.
     (perfilAnos || []).filter((a) => a.ano < ano && rankings[a.ano]).sort((x, y) => y.ano - x.ano).forEach((a) => {
       const pg = (rankingOrdenado(a.ano, 'gols').find((l) => l.user_id === id) || {}).posicao;
@@ -1269,6 +1475,7 @@
         <p class="nota">Temporada ${ano}</p>
         ${numeros(temporada)}
         ${temporada.jogos ? `<p class="nota">No ranking de ${ano}: ${posicao('gols')}º em gols e ${posicao('assistencias')}º em assistências.</p>` : ''}
+        ${vot && vot.pontos ? `<p class="nota">Votação de craques de ${ano}: ${vot.pontos} ${vot.pontos === 1 ? 'ponto' : 'pontos'} (${vot.posicao}º lugar).</p>` : ''}
       </section>
       ${meusTitulos.length ? `<section class="cartao"><h2>Títulos<span>${trofeus(meusTitulos.length)}</span></h2>
         <ul class="lista sem-numero">${meusTitulos.map((c) => `<li><span class="nome">🏆 ${esc(c.torneio.nome)}${c.reserva ? ` <small class="quando">${esc(c.observacao || 'reserva')}</small>` : ''}</span></li>`).join('')}</ul>
@@ -1703,6 +1910,7 @@
       render();
       window.scrollTo(0, 0);
       if (aba === 'ranking') carregarRanking(rankingAno);
+      if (aba === 'ranking' && rankingOrdem === 'craques') carregarVotacaoAno(rankingAno);
       if (aba === 'perfil') carregarPerfil();
       if (aba === 'admin') abrirAdminAba();
     },
@@ -1724,7 +1932,16 @@
       rankingOrdem = b.dataset.v;
       render();
       if (rankingOrdem === 'campeoes' && !torneiosDados) carregarTorneios();
+      if (rankingOrdem === 'craques' && !votacaoAnos[rankingAno]) carregarVotacaoAno(rankingAno);
     },
+    'votar': () => {
+      const v = dados.votacao, r = votoRascunho;
+      if (!v || !r || r.partida_id !== v.partida_id) return;
+      if (!r.craque1 || !r.craque2 || !r.craque3) return aviso('Escolha os 3 craques antes de enviar.', true);
+      const jaVotou = !!v.meu_voto;
+      executar(() => api.votar(v.partida_id, r), jaVotou ? 'Voto alterado.' : 'Voto enviado! O resultado sai quando a votação fechar.');
+    },
+    'votacao-ver-tudo': () => { votacaoVerTudo = !votacaoVerTudo; render(); },
     'ver-perfil': (b) => { perfilId = b.dataset.id; aba = 'perfil'; render(); window.scrollTo(0, 0); carregarPerfil(); },
     'meu-perfil': () => { perfilId = null; render(); carregarPerfil(); },
     'trocar-nascimento': (b) => {
@@ -1844,7 +2061,7 @@
       try { await navigator.clipboard.writeText(dados.config.chave_pix); aviso('Chave Pix copiada.'); }
       catch (e) { aviso('Não foi possível copiar. Selecione a chave e copie manualmente.', true); }
     },
-    'sair': () => { authModo = 'entrar'; aba = 'jogo'; perfilId = null; executar(() => api.sair()); },
+    'sair': () => { authModo = 'entrar'; aba = 'jogo'; perfilId = null; votoRascunho = null; executar(() => api.sair()); },
     'reiniciar-demo': () => {
       if (!confirm('Apagar as contas e os dados da demonstração neste aparelho?')) return;
       try { localStorage.removeItem('pelada-demo-v1'); } catch (e) { /* nada a apagar */ }
@@ -1876,7 +2093,14 @@
   $app.addEventListener('change', (e) => {
     const el = e.target;
     if (el.dataset.foto) { trocarFoto(el.dataset.foto, el.files && el.files[0]); el.value = ''; return; }
-    if (el.dataset.mudar === 'ranking-ano') { rankingAno = Number(el.value); render(); if (!rankings[rankingAno]) carregarRanking(rankingAno); return; }
+    if (el.dataset.mudar === 'ranking-ano') {
+      rankingAno = Number(el.value);
+      render();
+      if (rankingOrdem === 'craques') { if (!votacaoAnos[rankingAno]) carregarVotacaoAno(rankingAno); }
+      else if (!rankings[rankingAno]) carregarRanking(rankingAno);
+      return;
+    }
+    if (el.dataset.mudar === 'voto') { if (votoRascunho) { votoRascunho[el.dataset.campo] = el.value || null; render(); } return; }
     if (el.dataset.mudar === 'sumula-partida') { carregarSumula(sumula.partidas.find((p) => String(p.id) === el.value).id); return; }
     if (el.dataset.sumulaPdf !== undefined) { lerSumulaPdf(el.files && el.files[0]); el.value = ''; return; }
     if (el.dataset.mudar === 'sumula-pdf-ligar') {
@@ -1962,7 +2186,11 @@
     api.aoRecuperarSenha(() => { recuperando = true; render(); });
     await recarregar();
     // Mantém a lista em dia (e vira a regra das 17h) sem atrapalhar quem está digitando.
-    const emDia = () => { if (!document.hidden && dados && !ocupado && aba !== 'admin') recarregar(true); };
+    // Não recarrega com uma escolha da votação aberta (no celular, a lista de nomes fecharia sozinha).
+    const emDia = () => {
+      const votando = document.activeElement && document.activeElement.closest && document.activeElement.closest('.votacao');
+      if (!document.hidden && dados && !ocupado && aba !== 'admin' && !votando) recarregar(true);
+    };
     setInterval(emDia, 30000);
     document.addEventListener('visibilitychange', emDia);
   })();

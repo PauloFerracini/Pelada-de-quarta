@@ -159,7 +159,7 @@ from (values
   (12, 'Claudinho', 'CL', false, ''),
   (12, 'Ferracini', 'Ferracini', false, ''),
   (12, 'Igor Moreira', 'Igor Moreira', false, ''),
-  (12, 'LC Ribeiro', 'Lc Ribeiro', true, 'reserva - 1 jogo'),
+  (12, 'LC Ribeiro', 'Lc Ribeiro', false, ''),
   (12, 'Matheus', 'Matheus Carvalho', false, ''),
   -- 2026 - Semestre 1
   (13, 'Alex Duarte', 'Lukaku (Alex Duarte)', false, ''),

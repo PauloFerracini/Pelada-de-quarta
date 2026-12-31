@@ -7,8 +7,9 @@
 //   node pelada-bot.mjs grupo "nome"        escolhe o grupo que recebe os avisos
 //   node pelada-bot.mjs previa <tipo>       mostra a mensagem sem enviar
 //   node pelada-bot.mjs teste               envia uma mensagem de teste no grupo
-//   node pelada-bot.mjs enviar <tipo>       envia o aviso; <tipo> = lembrete | convocacao | cobranca
-//                                           (só envia na quarta, no horário certo; --forcar ignora isso)
+//   node pelada-bot.mjs enviar <tipo>       envia o aviso; <tipo> = lembrete | convocacao | cobranca | votacao
+//                                           (lembrete e convocação só na quarta, no horário certo; --forcar ignora isso.
+//                                           votacao: o banco só devolve texto com votação de craques aberta)
 
 import makeWASocket, { useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion, Browsers, proto } from 'baileys';
 import QRCode from 'qrcode';
@@ -162,7 +163,8 @@ export function mensagemPixDiaria(chave, data = new Date()) {
 export function podeEnviar(tipo, data = new Date()) {
   const { diaSemana, hora } = agoraEmBrasilia(data);
   // A cobrança da mensalidade roda todo dia: é o banco que decide se hoje há aviso (dias 9, 10 e todo dia do 11 ao fim do mês).
-  if (tipo === 'cobranca' || tipo === 'cobranca_teste' || tipo === 'inscritos' || tipo === 'presenca_assist') return null;
+  // O aviso da votação também: o banco só devolve texto se a pelada aconteceu (tem súmula) e a votação está aberta.
+  if (['cobranca', 'cobranca_teste', 'inscritos', 'presenca_assist', 'votacao'].includes(tipo)) return null;
   if (diaSemana !== 3) return 'hoje não é quarta-feira';
   if (tipo === 'lembrete' && hora >= 17) return 'já passou das 17h (o lembrete perdeu o sentido)';
   if (tipo === 'convocacao' && hora < 17) return 'ainda não são 17h';
@@ -449,7 +451,7 @@ async function principal() {
     await enviarTexto(cfg, 'Teste do app da pelada ✅');
     log(`Mensagem de teste enviada para "${cfg.grupoNome}".`);
   } else if (comando === 'enviar') {
-    if (!['lembrete', 'convocacao', 'cobranca', 'cobranca_teste', 'inscritos', 'presenca_assist'].includes(arg)) throw new Error('Use: enviar lembrete, enviar convocacao, enviar cobranca, enviar cobranca_teste, enviar inscritos ou enviar presenca_assist');
+    if (!['lembrete', 'convocacao', 'cobranca', 'cobranca_teste', 'inscritos', 'presenca_assist', 'votacao'].includes(arg)) throw new Error('Use: enviar lembrete, enviar convocacao, enviar cobranca, enviar cobranca_teste, enviar inscritos, enviar presenca_assist ou enviar votacao');
     const motivo = forcar ? null : podeEnviar(arg);
     if (motivo) return log(`Aviso "${arg}" não enviado: ${motivo}.`);
     const texto = await buscarMensagem(cfg, arg);

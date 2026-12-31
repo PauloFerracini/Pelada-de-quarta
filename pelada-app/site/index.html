@@ -110,9 +110,9 @@
   .subabas .ativa { background: var(--verde-claro); color: var(--verde); border-color: transparent; }
   .subabas.quebra { flex-wrap: wrap; }
   .subabas.quebra button { flex: 1 1 22%; }
-  .filtros { display: flex; gap: 8px; align-items: stretch; margin-bottom: 14px; }
+  .filtros { display: flex; flex-wrap: wrap; gap: 8px; align-items: stretch; margin-bottom: 14px; }
   .filtros select { width: auto; min-height: 40px; padding: 4px 10px; }
-  .filtros .subabas { flex: 1; margin-bottom: 0; }
+  .filtros .subabas { flex: 1 1 300px; margin-bottom: 0; }
   td .link { padding: 0; text-align: left; font-weight: 600; }
   tr.eu td { font-weight: 700; }
   .avatar { width: 28px; height: 28px; border-radius: 50%; object-fit: cover; flex: none; background: var(--linha); }
@@ -143,6 +143,10 @@
   .numeros div { background: var(--fundo); border-radius: 10px; padding: 12px 6px; text-align: center; }
   .numeros strong { display: block; font-size: 26px; line-height: 1.1; font-variant-numeric: tabular-nums; }
   .numeros span { font-size: 12px; color: var(--suave); }
+  .votacao .campos-voto { display: grid; gap: 10px; margin: 10px 0 14px; }
+  .votacao .medalha { display: inline-block; min-width: 22px; }
+  .votacao .craque-destaque { font-size: 17px; margin: 2px 0 8px; }
+  .votacao .pereba-destaque { margin: 12px 0 0; }
   .sumula-pdf { background: var(--fundo); border-radius: 10px; padding: 12px; margin: 10px 0; }
   .sumula-pdf p { margin: 0 0 8px; }
   .sumula-pdf label { display: block; margin: 8px 0; font-size: 14px; }

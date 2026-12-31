@@ -14,6 +14,7 @@ Programa pequeno que roda neste computador e envia os avisos no grupo usando o s
 | Convocação | Qua, 17h | Pelada - Convocacao | Convocados, goleiros, espera, quem está fora por mensalidade e vagas que sobram (ou "lista fechada") |
 | Cobrança da mensalidade | Todo dia, 9h | Pelada - Cobranca | Veja abaixo |
 | Lembrete do Pix | Todo dia, 9h30 (só envia do dia 1 ao 8) | Pelada - Pix 5o dia util | Mensagem bem-humorada do dia, com a chave Pix. No 5º dia útil, a do "salário caiu" |
+| Votação de craques | Qui, 12h e 18h | Pelada - Votacao | Lembra quem jogou de votar nos 3 craques e no pereba, com quantos já votaram. Às 18h, "últimas horas". Só sai se a pelada de quarta tiver súmula salva e ainda faltar alguém votar |
 
 **Cobrança da mensalidade** — só sai se houver mensalidade do mês em aberto, sempre com a lista de
 quem não pagou e a chave Pix. Na lista, cada um é **marcado** (@), e recebe a notificação; quem não
