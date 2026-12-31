@@ -3,19 +3,23 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#14532d">
+<meta name="theme-color" content="#0f3d82">
 <title>Pelada Futebol Andaraí</title>
 <link rel="icon" type="image/webp" href="logo.webp">
 <style>
+  /* Cores da Pelada Futebol Andaraí: azul do escudo como cor principal e laranja como destaque.
+     (Os nomes --verde* ficaram por compatibilidade; hoje guardam o azul.) */
   :root {
-    --fundo: #f3f5f1; --cartao: #ffffff; --texto: #17201a; --suave: #5d6b61; --linha: #dfe5dc;
-    --verde: #166534; --verde-forte: #14532d; --verde-claro: #dcfce7; --sobre-verde: #ffffff;
+    --fundo: #f2f5fa; --cartao: #ffffff; --texto: #142033; --suave: #5a6577; --linha: #dbe2ec;
+    --verde: #1d5fbf; --verde-forte: #0f3d82; --verde-claro: #e1eafa; --sobre-verde: #ffffff;
+    --laranja: #e8742a; --laranja-claro: #fdeadc;
     --alerta: #b45309; --alerta-fundo: #fef3c7; --erro: #b91c1c; --erro-fundo: #fee2e2;
   }
   @media (prefers-color-scheme: dark) {
     :root {
-      --fundo: #0f1512; --cartao: #18211c; --texto: #e8efe9; --suave: #9aa89e; --linha: #2a362f;
-      --verde: #22a355; --verde-forte: #14532d; --verde-claro: #143222; --sobre-verde: #ffffff;
+      --fundo: #0c1320; --cartao: #152033; --texto: #e7edf6; --suave: #9aa6b8; --linha: #25344c;
+      --verde: #6aa4ff; --verde-forte: #123a77; --verde-claro: #172b4d; --sobre-verde: #ffffff;
+      --laranja: #f28a3f; --laranja-claro: #3a2414;
       --alerta: #fbbf24; --alerta-fundo: #3a2c0c; --erro: #fca5a5; --erro-fundo: #3f1717;
     }
   }
@@ -31,10 +35,25 @@
   .entrada h1, .entrada > .nota { text-align: center; }
   .topo h1 { font-size: 20px; }
   .topo small { color: var(--suave); display: block; }
+  .botoes-topo { margin-left: auto; display: flex; gap: 6px; }
+  ol.fila { list-style: none; padding: 0; margin: 0; }
+  ol.fila li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 10px 0; border-bottom: 1px solid var(--linha); }
+  ol.fila li .nome { font-weight: 600; }
+  ol.fila li small { opacity: .7; }
+  .fila-acoes { display: flex; flex-wrap: wrap; gap: 6px; width: 100%; }
+  .botao-manual { padding: 6px 12px; min-height: 36px; font-size: 13px; white-space: nowrap; }
+  .botao-manual.ativa { background: var(--verde-claro); color: var(--verde); border-color: transparent; }
+  .manual h3 { font-size: 14px; margin: 12px 0 4px; color: var(--verde); }
+  .manual ul { margin: 0; padding-left: 20px; }
+  .manual li { margin: 4px 0; line-height: 1.4; }
+  .manual p { margin: 0; line-height: 1.4; }
+  .manual-capa { text-align: center; }
+  .manual-capa h2 { justify-content: center; }
+  .manual-fim { text-align: center; font-weight: 600; margin: 4px 0 18px; }
   .cartao { background: var(--cartao); border: 1px solid var(--linha); border-radius: 14px; padding: 16px; margin-bottom: 14px; }
   .cartao h2 { font-size: 16px; margin-bottom: 10px; display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
   .cartao h2 span { color: var(--suave); font-weight: 500; font-size: 14px; white-space: nowrap; }
-  .destaque { background: var(--verde-forte); color: var(--sobre-verde); border: 0; }
+  .destaque { background: var(--verde-forte); color: var(--sobre-verde); border: 0; border-top: 4px solid var(--laranja); }
   .destaque .data { font-size: 22px; font-weight: 700; }
   .destaque .data::first-letter { text-transform: uppercase; }
   .destaque .hora { opacity: .85; margin-bottom: 12px; }
@@ -46,6 +65,7 @@
   button:disabled { opacity: .55; cursor: default; }
   .primario { background: var(--verde); color: var(--sobre-verde); border-color: transparent; }
   .destaque .primario { background: #ffffff; color: var(--verde-forte); }
+  .botoes-destaque { display: grid; gap: 8px; }
   .destaque .secundario { background: transparent; color: #ffffff; border-color: rgba(255,255,255,.5); }
   .faixa .link { color: inherit; text-decoration: underline; padding: 0; font-weight: 600; }
   .largo { width: 100%; }
@@ -90,19 +110,57 @@
   .subabas .ativa { background: var(--verde-claro); color: var(--verde); border-color: transparent; }
   .subabas.quebra { flex-wrap: wrap; }
   .subabas.quebra button { flex: 1 1 22%; }
-  .filtros { display: flex; gap: 8px; align-items: stretch; margin-bottom: 14px; }
+  .filtros { display: flex; flex-wrap: wrap; gap: 8px; align-items: stretch; margin-bottom: 14px; }
   .filtros select { width: auto; min-height: 40px; padding: 4px 10px; }
-  .filtros .subabas { flex: 1; margin-bottom: 0; }
+  .filtros .subabas { flex: 1 1 300px; margin-bottom: 0; }
   td .link { padding: 0; text-align: left; font-weight: 600; }
   tr.eu td { font-weight: 700; }
+  .avatar { width: 28px; height: 28px; border-radius: 50%; object-fit: cover; flex: none; background: var(--linha); }
+  .avatar.grande { width: 72px; height: 72px; }
+  .avatar-iniciais { display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700;
+    background: var(--verde-claro); color: var(--verde); }
+  .avatar-iniciais.grande { font-size: 24px; }
+  .jogador { display: inline-flex; align-items: center; gap: 8px; }
+  .perfil-topo { display: flex; gap: 14px; align-items: center; margin-bottom: 8px; }
+  .perfil-id { flex: 1; min-width: 0; }
+  .perfil-id h2 { margin-bottom: 6px; }
+  .emblema { width: 15px; height: 18px; flex: none; vertical-align: -3px; }
+  .time-coracao .emblema { width: 18px; height: 22px; }
+  .emblema-img { width: 18px; height: 18px; object-fit: contain; }
+  .time-coracao .emblema-img { width: 22px; height: 22px; }
+  .time-coracao { margin: 0 0 8px; font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .time-coracao .link { padding: 0; font-size: 13px; font-weight: 500; }
+  .botoes-foto { display: flex; gap: 8px; flex-wrap: wrap; }
+  .botao-arquivo { display: inline-flex; align-items: center; min-height: 34px; padding: 4px 10px; font-size: 13px; font-weight: 500;
+    color: var(--texto); background: var(--cartao); border: 1px solid var(--linha); border-radius: 10px; cursor: pointer; }
+  .trofeus { font-size: 15px; letter-spacing: 1px; text-align: right; max-width: 55%; overflow-wrap: anywhere; }
+  .time-campeao { margin: 6px 0 4px; line-height: 1.6; }
+  .time-campeao small { color: var(--suave); }
+  .selos { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 10px; }
+  .selo { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; font-weight: 600;
+    padding: 4px 10px; border-radius: 99px; background: var(--verde-claro); color: var(--verde); }
   .numeros { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 8px 0; }
   .numeros div { background: var(--fundo); border-radius: 10px; padding: 12px 6px; text-align: center; }
   .numeros strong { display: block; font-size: 26px; line-height: 1.1; font-variant-numeric: tabular-nums; }
   .numeros span { font-size: 12px; color: var(--suave); }
-  .linha-sumula { display: flex; align-items: flex-end; gap: 8px; padding: 10px 0; border-top: 1px solid var(--linha); }
-  .linha-sumula .nome { flex: 1; min-width: 0; overflow-wrap: anywhere; padding-bottom: 8px; }
-  label.mini { width: 62px; font-size: 12px; }
-  label.mini input { padding: 6px 4px; min-height: 38px; text-align: center; }
+  .votacao .campos-voto { display: grid; gap: 10px; margin: 10px 0 14px; }
+  .votacao .medalha { display: inline-block; min-width: 22px; }
+  .votacao .craque-destaque { font-size: 17px; margin: 2px 0 8px; }
+  .votacao .pereba-destaque { margin: 12px 0 0; }
+  .sumula-pdf { background: var(--fundo); border-radius: 10px; padding: 12px; margin: 10px 0; }
+  .sumula-pdf p { margin: 0 0 8px; }
+  .sumula-pdf label { display: block; margin: 8px 0; font-size: 14px; }
+  .linha-sumula { padding: 10px 0; border-top: 1px solid var(--linha); }
+  .linha-sumula-topo { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+  .linha-sumula .nome { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
+  .linha-sumula-campos { display: flex; gap: 12px; }
+  .passo { flex: 1; font-size: 12px; color: var(--suave); }
+  .passo > span { display: block; margin-bottom: 2px; }
+  .passo-controle { display: flex; align-items: stretch; gap: 4px; }
+  .passo-controle input { flex: 1; min-width: 0; padding: 6px 2px; min-height: 42px; text-align: center; font-size: 17px; font-weight: 600;
+    -moz-appearance: textfield; appearance: textfield; }
+  .passo-controle input::-webkit-inner-spin-button, .passo-controle input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+  .passo-btn { width: 44px; min-height: 42px; padding: 0; font-size: 22px; font-weight: 700; line-height: 1; flex: none; }
   section.cartao > label, section.cartao > .primario { margin-top: 12px; }
   table.ranking th:nth-child(2), table.ranking td:nth-child(2) { text-align: left; }
   table.ranking th:first-child, table.ranking td:first-child { text-align: center; width: 40px; }
@@ -125,7 +183,7 @@
   nav.abas { position: fixed; left: 0; right: 0; bottom: 0; background: var(--cartao); border-top: 1px solid var(--linha);
     display: flex; justify-content: center; padding-bottom: env(safe-area-inset-bottom); }
   nav.abas button { flex: 1; max-width: 186px; border: 0; border-radius: 0; background: none; color: var(--suave); min-height: 56px; }
-  nav.abas .ativa { color: var(--verde); box-shadow: inset 0 3px 0 var(--verde); }
+  nav.abas .ativa { color: var(--verde); box-shadow: inset 0 3px 0 var(--laranja); }
   .entrada { padding-top: 48px; }
   .entrada h1 { font-size: 26px; margin-bottom: 4px; }
   .entrada .nota { margin-bottom: 20px; }
@@ -134,6 +192,10 @@
     border-radius: 10px; background: var(--texto); color: var(--fundo); font-size: 14px; display: none; z-index: 5; }
   #aviso.visivel { display: block; }
   #aviso.erro { background: var(--erro-fundo); color: var(--erro); border: 1px solid var(--erro); }
+  /* Toques de laranja do escudo */
+  .faixa-titulo { border-left: 3px solid var(--laranja); }
+  .caixa-final { border-left: 4px solid var(--laranja); }
+  .selo { box-shadow: inset 0 0 0 1px var(--laranja-claro); }
 </style>
 </head>
 <body>

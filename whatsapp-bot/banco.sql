@@ -70,6 +70,8 @@ begin
      or p_segredo is distinct from (select segredo from privado.whatsapp_config where id = 1) then
     raise exception 'Acesso negado.';
   end if;
+  -- Aviso da votação de craques: a função fica no pelada-app/votacao-craques.sql.
+  if p_tipo = 'votacao' then return privado.mensagem_votacao(); end if;
   return privado.montar_mensagem(p_tipo);
 end $$;
 revoke execute on function public.mensagem_whatsapp(text, text) from public;
